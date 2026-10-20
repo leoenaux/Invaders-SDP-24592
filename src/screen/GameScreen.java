@@ -1,1011 +1,1540 @@
-package screen;
+package engine;
 
-import java.awt.event.KeyEvent;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
+import entity.ShipType;
+import entity.item.ChameleonHull;
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontFormatException;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
-import java.util.Set;
-import java.util.UUID;
+import java.util.logging.Logger;
 
-import audio.AudioManager;
-import engine.Cooldown;
-import engine.ControlsConfig;
-import engine.Core;
-import engine.GameSettings;
-import engine.GameState;
-import entity.Bullet;
-import entity.BulletPool;
-import entity.EnemyShip;
-import entity.EnemyShipFormation;
+import screen.Screen;
+import hud.FloatingScoreHud;
+import currency.PlayerAssetsState;
+import currency.ShopCatalog.Category;
+import shop.ShopController.SaveStatus;
+import shop.ShopProduct;
+import records.Achievement;
+import records.RecordsService;
+import records.RunRecord;
+import java.text.DateFormat;
+import java.util.Date;
 import entity.Entity;
 import entity.Grenade;
 import entity.GrenadeFragment;
-import entity.Ship;
 import entity.item.AnnihilatorItem;
-import entity.item.BuffHud;
-import entity.item.ChameleonHull;
 import entity.item.ClusterGrenadeItem;
-import entity.item.Hyperfire;
-import entity.item.ItemManager;
-import entity.item.OrbitalAnnihilator;
-import entity.item.ShieldItem;
-import entity.item.TwinCanon;
-import event.EnemyDefeatedEvent;
-import event.GameplayEventListener;
-import event.GameplayEventPublisher;
-import records.Achievement;
-import records.RecordsService;
-import records.RunSession;
-import vfx.ParticleSystem;
+import entity.Ship;
 
 /**
- * Implements the game screen, where the action happens.
+ * Manages screen drawing.
  *
  * @author <a href="mailto:RobertoIA1987@gmail.com">Roberto Izquierdo Amo</a>
+ *
  */
-public class GameScreen extends Screen {
+public final class DrawManager {
+	private int getNormalGameOverTitleY(final Screen screen) {
+		int regularHeight = fontRegularMetrics.getHeight();
+		int bigHeight = fontBigMetrics.getHeight();
 
-    /** Milliseconds until the screen accepts user input. */
-    private static final int INPUT_DELAY = 6000;
-    /** Bonus score for each life remaining at the end of the level. */
-    private static final int LIFE_SCORE = 100;
-    /** Minimum time between bonus ship's appearances. */
-    private static final int BONUS_SHIP_INTERVAL = 20000;
-    /** Maximum variance in the time between bonus ship's appearances. */
-    private static final int BONUS_SHIP_VARIANCE = 10000;
-    /** Time until bonus ship explosion disappears. */
-    private static final int BONUS_SHIP_EXPLOSION = 500;
-    /** Time from finishing the level to screen change. */
-    private static final int SCREEN_CHANGE_INTERVAL = 1500;
-    /** Height of the interface separation line. */
-    private static final int SEPARATION_LINE_HEIGHT = 40;
-    /** Time the space key must be held to trigger the Annihilator. */
-    private static final int ANNIHILATOR_HOLD_TIME = 1000;
+		int promptY = screen.getHeight() / 2 + regularHeight * 10;
+		int titleToAccuracy = bigHeight + regularHeight * 8;
 
-    /** Chance for a destroyed enemy ship to drop a Cluster Grenade item. */
-    private static final double GRENADE_DROP_CHANCE = 0.15;
-    /** Fixed altitude (Y) where a grenade explodes if it hits nothing. */
-    private static final int GRENADE_DETONATION_Y = 200;
-    /** Maximum number of Cluster Grenade items dropped in one level. */
-    private static final int MAX_GRENADE_DROPS_PER_LEVEL = 2;
-    /** Chance that a destroyed enemy drops the Orbital Annihilator. */
-    private static final double ANNIHILATOR_DROP_CHANCE = 0.05;
+		return (promptY
+				- fontRegularMetrics.getAscent()
+				- titleToAccuracy
+				- fontRegularMetrics.getDescent()
+				+ fontBigMetrics.getAscent()) / 2;
+	}
 
-    private ItemManager itemManager;
-    private final Random itemDropRandom = new Random();
-    private boolean shieldDroppedThisLevel = false;
-    private boolean chameleonDroppedThisLevel = false;
-    private boolean hyperfireDroppedThisLevel = false;
-    private boolean annihilatorDroppedThisLevel = false;
+    /** Singleton instance of the class. */
+    private static DrawManager instance;
+    /** Current frame. */
+    private static Frame frame;
+    /** FileManager instance. */
+    private static FileManager fileManager;
+    /** Application logger. */
+    private static Logger logger;
+    /** Graphics context. */
+    private static Graphics graphics;
+    /** Buffer Graphics. */
+    private static Graphics backBufferGraphics;
+    /** Buffer image. */
+    private static BufferedImage backBuffer;
+    /** Normal sized font. */
+    private static Font fontRegular;
+    /** Normal sized font properties. */
+    private static FontMetrics fontRegularMetrics;
+    /** Big sized font. */
+    private static Font fontBig;
+    /** Big sized font properties. */
+    private static FontMetrics fontBigMetrics;
 
-    /** Grenades launched by the player and not exploded yet. */
-    private Set<Grenade> grenades;
-    /** Fragments of exploded grenades. */
-    private Set<GrenadeFragment> fragments;
-    /** Prevents launching several grenades while holding G. */
-    private boolean grenadeKeyPressed = false;
-    /** Number of Cluster Grenade items dropped in this level. */
-    private int grenadeDropsThisLevel = 0;
-    private int shipsDestroyedAtStart;
-    private boolean twinCanonSpawned;
-    private TwinCanon twinCanonItem;
+    /** Sprite types mapped to their images. */
+    private static Map<SpriteType, boolean[][]> spriteMap;
 
-    /** Current game difficulty settings. */
-    private GameSettings gameSettings;
-    /** Settings of every wave in this stage, in play order. */
-    private List<GameSettings> waves;
-    /** Index of the wave currently being played. */
-    private int currentWave;
-    /** Current difficulty level number. */
-    private int level;
-    /** Formation of enemy ships. */
-    private EnemyShipFormation enemyShipFormation;
-    /** Player's ship. */
-    private Ship ship;
-    /** Bonus enemy ship that appears sometimes. */
-    private EnemyShip enemyShipSpecial;
-    /** Minimum time between bonus ship appearances. */
-    private Cooldown enemyShipSpecialCooldown;
-    /** Time until bonus ship explosion disappears. */
-    private Cooldown enemyShipSpecialExplosionCooldown;
-    /** Time from finishing the level to screen change. */
-    private Cooldown screenFinishedCooldown;
-    /** Set of all bullets fired by on screen ships. */
-    private Set<Bullet> bullets;
-    /** Explosion particles. */
-    private ParticleSystem particleSystem = new ParticleSystem();
-    /** Current score. */
-    private int score;
-    /** Player lives left. */
-    private int lives;
-    /** Total bullets shot by the player. */
-    private int bulletsShot;
-    /** Total ships destroyed by the player. */
-    private int shipsDestroyed;
-    /** Moment the game starts. */
-    private long gameStartTime;
-    /** Checks if the stage was cleared. */
-    private boolean stageCleared;
-    /** Checks if the level is finished. */
-    private boolean levelFinished;
-    /** Checks if a bonus life is received. */
-    private boolean bonusLife;
-    /** Orbital Annihilator (Doomsday Laser), only available on level 7. */
-    private OrbitalAnnihilator annihilator;
-    /** Moment the space key started being held, 0 if not held. */
-    private long spaceHeldSince;
-    /** Last countdown number that played a sound. */
-    private int lastCountdown = -1;
-
-    private RunSession runSession;
-    private RecordsService recordsService;
-    private Achievement visibleAchievement;
-    private long achievementNoticeUntil;
-    private final GameplayEventPublisher recordsEvents = new GameplayEventPublisher();
-    private final Map<EnemyShip, String> defeatIds = new IdentityHashMap<EnemyShip, String>();
-
-    /** Prevents repeated activation while holding Buff key. */
-    private boolean hyperfireKeyPressed = false;
-    /** Flag to track if the urgent low-health BGM is currently playing. */
-    private boolean isLowHealthBGM = false;
+    /** Sprite types. */
+    public static enum SpriteType {
+        /** Player ship. */
+        Ship,
+        /** Destroyed player ship. */
+        ShipDestroyed,
+        /** Player bullet. */
+        Bullet,
+        /** Enemy bullet. */
+        EnemyBullet,
+        /** First enemy ship - first form. */
+        EnemyShipA1,
+        /** First enemy ship - second form. */
+        EnemyShipA2,
+        /** Second enemy ship - first form. */
+        EnemyShipB1,
+        /** Second enemy ship - second form. */
+        EnemyShipB2,
+        /** Third enemy ship - first form. */
+        EnemyShipC1,
+        /** Third enemy ship - second form. */
+        EnemyShipC2,
+        /** Bonus ship. */
+        EnemyShipSpecial,
+        /** Hyperfire falling power-up. */
+        Hyperfire,
+        /** Destroyed enemy ship. */
+        Explosion
+    };
 
     /**
-     * Constructor, establishes the properties of the screen.
+     * Private constructor.
      */
-    public GameScreen(final GameState gameState,
-                      final GameSettings gameSettings, final boolean bonusLife,
-                      final int width, final int height, final int fps) {
-        this(gameState, Collections.singletonList(gameSettings), bonusLife,
-                width, height, fps);
-    }
+    private DrawManager() {
+        fileManager = Core.getFileManager();
+        logger = Core.getLogger();
+        logger.info("Started loading resources.");
 
-    /**
-     * Constructor for a stage with one or more waves.
-     */
-    public GameScreen(final GameState gameState,
-                      final List<GameSettings> waves, final boolean bonusLife,
-                      final int width, final int height, final int fps) {
-        this(gameState, waves, bonusLife, width, height, fps, null);
-    }
-
-    public GameScreen(final GameState gameState, final GameSettings gameSettings,
-                      final boolean bonusLife, final int width, final int height, final int fps,
-                      final RunSession runSession) {
-        this(gameState, Collections.singletonList(gameSettings), bonusLife, width, height, fps, runSession);
-    }
-
-    public GameScreen(final GameState gameState, final List<GameSettings> waves,
-                      final boolean bonusLife, final int width, final int height, final int fps,
-                      final RunSession runSession) {
-        super(width, height, fps);
-        this.runSession = runSession;
-        this.recordsService = Core.getRecordsService();
-        this.recordsEvents.subscribe(EnemyDefeatedEvent.class,
-                new GameplayEventListener<EnemyDefeatedEvent>() {
-                    public void onEvent(final EnemyDefeatedEvent event) {
-                        if (recordsService != null) {
-                            recordsService.enemyDefeated(event.getRunId(), event.getEventId());
-                        }
-                    }
-                });
-
-        this.waves = copyWaves(waves);
-        this.currentWave = 0;
-        this.gameSettings = this.waves.get(0);
-        this.bonusLife = bonusLife;
-        this.level = gameState.getLevel();
-        this.score = gameState.getScore();
-        this.lives = gameState.getLivesRemaining();
-        if (this.bonusLife) {
-            this.lives++;
-        }
-        this.bulletsShot = gameState.getBulletsShot();
-        this.shipsDestroyed = gameState.getShipsDestroyed();
-    }
-
-    /**
-     * Initializes basic screen properties, and adds necessary elements.
-     */
-    public final void initialize() {
-        super.initialize();
-
-        enemyShipFormation = new EnemyShipFormation(this.gameSettings);
-        enemyShipFormation.attach(this);
-        this.ship = new Ship(this.width / 2, this.height - 30);
-        this.itemManager = new ItemManager(this.height);
-
-        this.shieldDroppedThisLevel = false;
-        this.chameleonDroppedThisLevel = false;
-        this.hyperfireDroppedThisLevel = false;
-        this.annihilatorDroppedThisLevel = false;
-
-        this.hyperfireKeyPressed = false;
-        this.grenades = new HashSet<Grenade>();
-        this.fragments = new HashSet<GrenadeFragment>();
-        this.grenadeKeyPressed = false;
-        this.grenadeDropsThisLevel = 0;
-        this.shipsDestroyedAtStart = this.shipsDestroyed;
-        this.twinCanonSpawned = false;
-        this.twinCanonItem = null;
-
-        // Appears each 10-30 seconds.
-        this.enemyShipSpecialCooldown = Core.getVariableCooldown(
-                BONUS_SHIP_INTERVAL, BONUS_SHIP_VARIANCE);
-        this.enemyShipSpecialCooldown.reset();
-        this.enemyShipSpecialExplosionCooldown = Core
-                .getCooldown(BONUS_SHIP_EXPLOSION);
-        this.screenFinishedCooldown = Core.getCooldown(SCREEN_CHANGE_INTERVAL);
-        this.bullets = new HashSet<Bullet>();
-        this.annihilator = new OrbitalAnnihilator();
-
-        // Special input delay / countdown.
-        this.gameStartTime = System.currentTimeMillis();
-        this.inputDelay = Core.getCooldown(INPUT_DELAY);
-        this.inputDelay.reset();
-
-        if (this.lives == 1) {
-            AudioManager.playBGM("audio/bgm/music_game_urgent.wav");
-            this.isLowHealthBGM = true;
-        } else {
-            AudioManager.playBGM("audio/bgm/music_game.wav");
-            this.isLowHealthBGM = false;
-        }
-    }
-
-    /**
-     * Starts the action.
-     */
-    public final int run() {
         try {
-            super.run();
-        } finally {
-            if (this.runSession != null) {
-                this.runSession.stopActiveSegment(System.nanoTime());
-            }
-        }
+            spriteMap = new LinkedHashMap<SpriteType, boolean[][]>();
 
-        // Life bonus is only awarded when the stage was cleared.
-        if (this.stageCleared) {
-            this.score += LIFE_SCORE * (this.lives - 1);
-        }
-        this.logger.info("Screen cleared with a score of " + this.score);
+            spriteMap.put(SpriteType.Ship, new boolean[13][8]);
+            spriteMap.put(SpriteType.ShipDestroyed, new boolean[13][8]);
+            spriteMap.put(SpriteType.Bullet, new boolean[3][5]);
+            spriteMap.put(SpriteType.EnemyBullet, new boolean[3][5]);
+            spriteMap.put(SpriteType.EnemyShipA1, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipA2, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipB1, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipB2, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipC1, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipC2, new boolean[12][8]);
+            spriteMap.put(SpriteType.EnemyShipSpecial, new boolean[16][7]);
+            spriteMap.put(SpriteType.Explosion, new boolean[13][7]);
 
-        return this.returnCode;
+            fileManager.loadSprite(spriteMap);
+            logger.info("Finished loading the sprites.");
+
+            // Hyperfire lightning bolt sprite (8 x 12 pixels), built in code
+            // because it is not part of the graphics file.
+            boolean[][] hyperfireSprite = new boolean[8][12];
+            String[] lightning = {
+                    "....##..",
+                    "...###..",
+                    "...##...",
+                    "..###...",
+                    "..##....",
+                    ".######.",
+                    "...##...",
+                    "...##...",
+                    "..##....",
+                    "..##....",
+                    ".##.....",
+                    ".#......"
+            };
+            for (int y = 0; y < lightning.length; y++)
+                for (int x = 0; x < lightning[y].length(); x++)
+                    hyperfireSprite[x][y] = lightning[y].charAt(x) == '#';
+            spriteMap.put(SpriteType.Hyperfire, hyperfireSprite);
+
+            // Font loading.
+            fontRegular = fileManager.loadFont(14f);
+            fontBig = fileManager.loadFont(24f);
+            logger.info("Finished loading the fonts.");
+
+        } catch (IOException e) {
+            logger.warning("Loading failed.");
+        } catch (FontFormatException e) {
+            logger.warning("Font formating failed.");
+        }
     }
 
     /**
-     * Updates the elements on screen and checks for events.
+     * Returns shared instance of DrawManager.
+     *
+     * @return Shared instance of DrawManager.
      */
-    protected final void update() {
-        super.update();
+    protected static DrawManager getInstance() {
+        if (instance == null)
+            instance = new DrawManager();
+        return instance;
+    }
 
-        if (this.recordsService != null) {
-            long now = System.currentTimeMillis();
-            if (this.visibleAchievement == null || now >= this.achievementNoticeUntil) {
-                this.visibleAchievement = this.recordsService.pollNotification();
-                this.achievementNoticeUntil = this.visibleAchievement == null ? 0 : now + 3000;
-            }
+    /**
+     * Sets the frame to draw the image on.
+     *
+     * @param currentFrame
+     *            Frame to draw on.
+     */
+    public void setFrame(final Frame currentFrame) {
+        frame = currentFrame;
+    }
+
+    /**
+     * First part of the drawing process. Initialices buffers, draws the
+     * background and prepares the images.
+     *
+     * @param screen
+     *            Screen to draw in.
+     */
+
+
+    /**
+     * Draws the completed drawing on screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     */
+
+
+    /**
+     * Draws an entity, using the apropiate image.
+     *
+     * @param entity
+     *            Entity to be drawn.
+     * @param positionX
+     *            Coordinates for the left side of the image.
+     * @param positionY
+     *            Coordinates for the upper side of the image.
+     */
+    public void drawEntity(final Entity entity, final int positionX,
+                           final int positionY) {
+        if (entity instanceof AnnihilatorItem) {
+            drawFallingLaser(entity, positionX, positionY);
+            return;
         }
 
-        if (this.inputDelay.checkFinished() && !this.levelFinished) {
-            if (this.runSession != null) {
-                this.runSession.startActiveSegment(System.nanoTime());
-            }
-            if (this.runSession != null && this.recordsService != null) {
-                this.recordsService.activeDuration(this.runSession.getRunId(),
-                        this.runSession.getActiveDurationMillis(System.nanoTime()));
-            }
+        boolean[][] image = spriteMap.get(entity.getSpriteType());
 
-            if (!this.ship.isDestroyed()) {
-                boolean moveRight = inputManager.isKeyDown(
-                        ControlsConfig.getKey(ControlsConfig.RIGHT));
-                boolean moveLeft = inputManager.isKeyDown(
-                        ControlsConfig.getKey(ControlsConfig.LEFT));
+        if (entity instanceof ChameleonHull) {
+            image = ChameleonHull.getStarSprite();
+        }
 
-                boolean isRightBorder = this.ship.getPositionX()
-                        + this.ship.getWidth() + this.ship.getSpeed() > this.width - 1;
-                boolean isLeftBorder = this.ship.getPositionX()
-                        - this.ship.getSpeed() < 1;
+        if (entity instanceof Ship
+                && ((Ship) entity).isChameleonHullActive()) {
+            image = ChameleonHull.getBallSprite();
+        }
 
-                if (moveRight && !isRightBorder) {
-                    this.ship.moveRight();
-                    clampShipPosition();
-                }
-                if (moveLeft && !isLeftBorder) {
-                    this.ship.moveLeft();
-                    clampShipPosition();
-                }
+        backBufferGraphics.setColor(entity.getColor());
+        for (int i = 0; i < image.length; i++)
+            for (int j = 0; j < image[i].length; j++)
+                if (image[i][j])
+					backBufferGraphics.drawRect(positionX + i * 2, positionY
+							+ j * 2, 1, 1);
+    }
 
-                // Normal shooting using configured controls.
-                if (inputManager.isKeyDown(
-                        ControlsConfig.getKey(ControlsConfig.FIRE))) {
-                    if (!this.annihilator.isCharging()) {
-                        if (this.ship.shoot(this.bullets)) {
-                            this.bulletsShot++;
-                        }
-                    }
-                }
+    /**
+     * For debugging purpouses, draws the canvas borders.
+     *
+     * @param screen
+     *            Screen to draw in.
+     */
+    @SuppressWarnings("unused")
+    private void drawBorders(final Screen screen) {
+        backBufferGraphics.setColor(Color.GREEN);
+        backBufferGraphics.drawLine(0, 0, screen.getWidth() - 1, 0);
+        backBufferGraphics.drawLine(0, 0, 0, screen.getHeight() - 1);
+		backBufferGraphics.drawLine(screen.getWidth() - 1, 0,
+				screen.getWidth() - 1, screen.getHeight() - 1);
+		backBufferGraphics.drawLine(0, screen.getHeight() - 1,
+				screen.getWidth() - 1, screen.getHeight() - 1);
+    }
 
-                boolean hyperfireKeyDown = inputManager.isKeyDown(
-                        ControlsConfig.getKey(ControlsConfig.BUFF));
-                if (hyperfireKeyDown && !this.hyperfireKeyPressed) {
-                    this.itemManager.getBuffManager().addBuff(
-                            new Hyperfire(0, 0), this.ship);
-                }
-                this.hyperfireKeyPressed = hyperfireKeyDown;
+    /**
+     * For debugging purpouses, draws a grid over the canvas.
+     *
+     * @param screen
+     *            Screen to draw in.
+     */
+    @SuppressWarnings("unused")
+    private void drawGrid(final Screen screen) {
+        backBufferGraphics.setColor(Color.DARK_GRAY);
+        for (int i = 0; i < screen.getHeight() - 1; i += 2)
+            backBufferGraphics.drawLine(0, i, screen.getWidth() - 1, i);
+        for (int j = 0; j < screen.getWidth() - 1; j += 2)
+            backBufferGraphics.drawLine(j, 0, j, screen.getHeight() - 1);
+    }
 
-                // Cluster Grenade launch with the G key.
-                boolean grenadeKeyDown = inputManager.isKeyDown(KeyEvent.VK_G);
-                if (grenadeKeyDown && !this.grenadeKeyPressed) {
-                    this.ship.launchGrenade(this.grenades, GRENADE_DETONATION_Y);
-                }
-                this.grenadeKeyPressed = grenadeKeyDown;
+    /**
+     * Draws current score on screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param score
+     *            Current score.
+     */
+    public void drawScore(final Screen screen, final int score) {
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.WHITE);
+        String scoreString = String.format("%04d", score);
+        String scoreLabel = "SCORE ";
 
-                // Orbital Annihilator charging mechanic.
-                if (inputManager.isKeyDown(KeyEvent.VK_SPACE)) {
-                    if (!this.annihilator.isReady()) {
-                        this.spaceHeldSince = 0;
-                    } else if (this.spaceHeldSince == 0) {
-                        this.spaceHeldSince = System.currentTimeMillis();
-                    }
+        int scoreX = screen.getWidth() - 67;
+        int labelWidth =
+                backBufferGraphics.getFontMetrics().stringWidth(scoreLabel);
 
-                    if (this.spaceHeldSince != 0
-                            && this.level == OrbitalAnnihilator.REQUIRED_LEVEL
-                            && System.currentTimeMillis() - this.spaceHeldSince >= ANNIHILATOR_HOLD_TIME) {
-                        this.annihilator.trigger();
-                    }
-                } else {
-                    this.spaceHeldSince = 0;
-                }
+        backBufferGraphics.drawString(scoreLabel, scoreX - labelWidth, 25);
+        backBufferGraphics.drawString(scoreString, scoreX, 25);
+    }
+
+    /**
+     * Draws remaining lives as ship icons on screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param lives
+     *            Current lives.
+     */
+    public void drawLives(final Screen screen, final int lives) {
+        Ship dummyShip = new Ship(0, 0);
+        for (int i = 0; i < lives; i++)
+            drawEntity(dummyShip, 20 + 35 * i, 10);
+    }
+    /**
+     * Draws current level progress on screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param level
+     *            Current level.
+     * @param totalLevels
+     *            Total number of levels.
+     */
+    public void drawLevel(final Screen screen, final int level,
+                          final int totalLevels) {
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.WHITE);
+
+        String levelString = "LEVEL " + level + "/" + totalLevels;
+        int textWidth =
+                backBufferGraphics.getFontMetrics().stringWidth(levelString);
+        int levelX = (screen.getWidth() - textWidth) / 2;
+
+        backBufferGraphics.drawString(levelString, levelX, 25);
+    }
+
+    /**
+     * Draws a thick line from side to side of the screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param positionY
+     *            Y coordinate of the line.
+     */
+    public void drawHorizontalLine(final Screen screen, final int positionY) {
+        backBufferGraphics.setColor(Color.GREEN);
+		backBufferGraphics.drawLine(0, positionY, screen.getWidth(), positionY);
+		backBufferGraphics.drawLine(0, positionY + 1, screen.getWidth(),
+				positionY + 1);
+    }
+
+    /**
+     * Draws the Orbital Annihilator: a growing energy charge on the ship's
+     * nose while charging, then a full vertical beam going up from the ship.
+     */
+    public void drawOrbitalAnnihilator(final Ship ship, final int beamWidth,
+                                       final int topY, final boolean firing, final float chargeProgress) {
+        int centerX = ship.getPositionX() + ship.getWidth() / 2;
+        int startY = ship.getPositionY();
+        int beamX = centerX - beamWidth / 2;
+
+        if (firing) {
+            backBufferGraphics.setColor(new Color(255, 0, 0, 120));
+			backBufferGraphics.fillRect(beamX - 4, topY, beamWidth + 8, startY - topY);
+
+            backBufferGraphics.setColor(Color.RED);
+			backBufferGraphics.fillRect(beamX, topY, beamWidth, startY - topY);
+
+            backBufferGraphics.setColor(Color.WHITE);
+			backBufferGraphics.fillRect(centerX - beamWidth / 4, topY, beamWidth / 2, startY - topY);
+        } else {
+            backBufferGraphics.setColor(new Color(255, 0, 0, 90));
+			backBufferGraphics.fillRect(centerX - 1, topY, 2, startY - topY);
+
+            int radius = 2 + (int) (chargeProgress * beamWidth / 2);
+            boolean flicker = ((int) (chargeProgress * 20)) % 2 == 0;
+
+			backBufferGraphics.setColor(flicker ? Color.WHITE : Color.RED);
+			backBufferGraphics.fillOval(centerX - radius, startY - radius, radius * 2, radius * 2);
+        }
+    }
+
+    /**
+     * Draws the Orbital Annihilator recharge gauge under the score.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param progress
+     *            Recharge progress between 0 and 1.
+     */
+	public void drawAnnihilatorGauge(final Screen screen, final float progress) {
+        int barWidth = 80;
+        int barX = screen.getWidth() - barWidth - 20;
+        int barY = 29;
+
+        backBufferGraphics.setColor(Color.DARK_GRAY);
+        backBufferGraphics.fillRect(barX, barY, barWidth, 6);
+
+		backBufferGraphics.setColor(progress >= 1f ? Color.GREEN : Color.RED);
+		backBufferGraphics.fillRect(barX, barY, (int) (barWidth * progress), 6);
+    }
+
+    /**
+     * Draws game title.
+     *
+     * @param screen
+     *            Screen to draw on.
+     */
+    public void drawTitle(final Screen screen) {
+        String titleString = "Invaders";
+        String instructionsString =
+                "select with w+s / arrows, confirm with space";
+
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, instructionsString,
+				screen.getHeight() / 2);
+
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, titleString, screen.getHeight() / 3);
+    }
+
+    /**
+     * Draws main menu.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param option
+     *            Option selected.
+     */
+
+
+    /**
+     * Draws game results.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param score
+     *            Score obtained.
+     * @param livesRemaining
+     *            Lives remaining when finished.
+     * @param shipsDestroyed
+     *            Total ships destroyed.
+     * @param accuracy
+     *            Total accuracy.
+     * @param isNewRecord
+     *            If the score is a new high score.
+     */
+	public void drawResults(final Screen screen, final int score,
+                            final int livesRemaining, final int shipsDestroyed,
+                            final float accuracy, final boolean isNewRecord) {
+		String scoreString = String.format("score %04d", score);
+		String livesRemainingString = "lives remaining " + livesRemaining;
+		String shipsDestroyedString = "enemies destroyed " + shipsDestroyed;
+		String accuracyString = String
+				.format("accuracy %.2f%%", accuracy * 100);
+
+		int resultsY;
+
+		if (isNewRecord)
+			resultsY = screen.getHeight() / 4;
+		else
+			resultsY = getNormalGameOverTitleY(screen)
+					+ fontBigMetrics.getHeight()
+					+ fontRegularMetrics.getHeight() * 2;
+
+		backBufferGraphics.setColor(Color.WHITE);
+
+		drawCenteredRegularString(screen, scoreString, resultsY);
+
+		drawCenteredRegularString(
+				screen,
+				livesRemainingString,
+				resultsY + fontRegularMetrics.getHeight() * 2
+		);
+
+		drawCenteredRegularString(
+				screen,
+				shipsDestroyedString,
+				resultsY + fontRegularMetrics.getHeight() * 4
+		);
+
+		drawCenteredRegularString(
+				screen,
+				accuracyString,
+				resultsY + fontRegularMetrics.getHeight() * 6
+		);
+	}
+
+    /**
+     * Draws interactive characters for name input.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param name
+     *            Current name selected.
+     * @param nameCharSelected
+     *            Current character selected for modification.
+     */
+
+
+    /**
+     * Draws basic content of game over screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param acceptsInput
+     *            If the screen accepts input.
+     * @param isNewRecord
+     *            If the score is a new high score.
+	 * @param gameCleared
+	 *            If the game was cleared successfully.
+     */
+	public void drawGameOver(final Screen screen, final boolean acceptsInput,
+			final boolean isNewRecord, final boolean gameCleared) {
+		String gameOverString = gameCleared ? "Game Clear" : "Game Over";
+		String continueOrExitString =
+				"Press Space to play again, Escape to exit";
+
+		int gameOverY;
+
+		if (isNewRecord)
+			gameOverY = screen.getHeight() / 4
+					- fontBigMetrics.getHeight() * 2;
+		else
+			gameOverY = getNormalGameOverTitleY(screen);
+
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, gameOverString, gameOverY);
+
+		if (acceptsInput)
+			backBufferGraphics.setColor(Color.GREEN);
+		else
+			backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, continueOrExitString,
+				screen.getHeight() / 2 + fontRegularMetrics.getHeight() * 10);
+	}
+
+    /**
+     * Draws which stage was failed, right below the game over title.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param stage
+     *            Number of the stage that was failed.
+     * @param isNewRecord
+     *            If the score is a new high score (changes the layout).
+     */
+	public void drawStageFailed(final Screen screen, final int stage,
+                                final boolean isNewRecord) {
+		int stageFailedY;
+
+		if (isNewRecord)
+			stageFailedY = screen.getHeight() / 4
+					- fontBigMetrics.getHeight();
+		else
+			stageFailedY = getNormalGameOverTitleY(screen)
+					+ fontBigMetrics.getHeight();
+
+		backBufferGraphics.setColor(Color.RED);
+
+		drawCenteredRegularString(
+				screen,
+				"Stage " + stage + " Failed",
+				stageFailedY
+		);
+	}
+
+    /**
+     * Draws high score screen title and instructions.
+     *
+     * @param screen
+     *            Screen to draw on.
+     */
+    public void drawHighScoreMenu(final Screen screen) {
+        String highScoreString = "High Scores";
+        String instructionsString = "Press Space to return";
+
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, highScoreString, screen.getHeight() / 8);
+
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, instructionsString,
+				screen.getHeight() / 5);
+    }
+
+    /**
+     * Draws high scores.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param highScores
+     *            List of high scores.
+     */
+    public void drawHighScores(final Screen screen,
+                               final List<Score> highScores) {
+        backBufferGraphics.setColor(Color.WHITE);
+        int i = 0;
+        String scoreString = "";
+
+        for (Score score : highScores) {
+			scoreString = String.format("%s        %04d", score.getName(),
+					score.getScore());
+			drawCenteredRegularString(screen, scoreString, screen.getHeight()
+					/ 4 + fontRegularMetrics.getHeight() * (i + 1) * 2);
+            i++;
+        }
+    }
+
+    /**
+     * Draws a centered string on regular font.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param string
+     *            String to draw.
+     * @param height
+     *            Height of the drawing.
+     */
+    public void drawCenteredRegularString(final Screen screen,
+                                          final String string, final int height) {
+        backBufferGraphics.setFont(fontRegular);
+		backBufferGraphics.drawString(string, screen.getWidth() / 2
+				- fontRegularMetrics.stringWidth(string) / 2, height);
+    }
+
+    /**
+     * Draws a centered string on big font.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param string
+     *            String to draw.
+     * @param height
+     *            Height of the drawing.
+     */
+	public void drawCenteredBigString(final Screen screen, final String string,
+			final int height) {
+        backBufferGraphics.setFont(fontBig);
+		backBufferGraphics.drawString(string, screen.getWidth() / 2
+				- fontBigMetrics.stringWidth(string) / 2, height);
+    }
+
+	/**
+	 * Countdown to game start.
+	 *
+	 * @param screen
+	 *            Screen to draw on.
+	 * @param level
+	 *            Level number.
+	 * @param number
+	 *            Countdown number.
+	 * @param bonusLife
+	 *            Checks if a bonus life is received.
+	 */
+	public void drawCountDown(final Screen screen, final int level,
+			final int number, final boolean bonusLife) {
+		String title = "Level " + level;
+		if (bonusLife)
+			title += " - Bonus life!";
+
+		drawCountDown(screen, title, number);
+	}
+
+	/**
+	 * Draws the countdown with the given title.
+	 *
+	 * @param screen
+	 *            Screen to draw on.
+	 * @param title
+	 *            Title shown before the countdown numbers.
+	 * @param number
+	 *            Countdown number.
+	 */
+	public void drawCountDown(final Screen screen, final String title,
+			final int number) {
+		int rectWidth = screen.getWidth();
+		int rectHeight = screen.getHeight() / 6;
+
+		backBufferGraphics.setColor(Color.BLACK);
+		backBufferGraphics.fillRect(0,
+				screen.getHeight() / 2 - rectHeight / 2,
+				rectWidth, rectHeight);
+		backBufferGraphics.setColor(Color.GREEN);
+
+		if (number >= 4)
+			drawCenteredBigString(screen, title,
+					screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+		else if (number != 0)
+			drawCenteredBigString(screen, Integer.toString(number),
+					screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+		else
+			drawCenteredBigString(screen, "GO!",
+					screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+	}
+
+    /** Draws the shop cards and purchase/save feedback. */
+    public void drawShop(final Screen screen, final List<ShopProduct> items,
+            final List<ShopProduct> unlocks, final PlayerAssetsState assets, final int section,
+            final int itemIndex, final int unlockIndex, final int actionIndex,
+            final String feedback, final boolean purchaseSucceeded, final SaveStatus saveStatus) {
+        int width = screen.getWidth();
+        int height = screen.getHeight();
+        backBufferGraphics.setColor(Color.GREEN);
+        drawCenteredBigString(screen, "Shop", 34);
+        backBufferGraphics.setColor(Color.WHITE);
+        drawCenteredRegularString(screen, "Credits: " + assets.getBalance(), 61);
+
+        int cardSize = Math.max(76, Math.min(120, Math.min((width - 80) / 3, (height - 248) / 2)));
+        drawShopShelf(screen, items, assets, "Items", "No items available",
+                96, cardSize, itemIndex, section == 0);
+        drawShopShelf(screen, unlocks, assets, "Unlocks", "No unlocks available",
+                132 + cardSize, cardSize, unlockIndex, section == 1);
+
+        int actionsY = height - 96;
+        drawShopText("Back (Esc)", 31, actionsY, 12,
+                section == 2 && actionIndex == 0 ? Color.GREEN : Color.WHITE, 120);
+        if (saveStatus == SaveStatus.FAILED) {
+            drawShopText("Retry save (R)", width / 2, actionsY, 12,
+                    section == 2 && actionIndex == 1 ? Color.GREEN : Color.WHITE, width / 2 - 24);
+        }
+        backBufferGraphics.setColor(purchaseSucceeded ? Color.GREEN : Color.ORANGE);
+        drawShopCentered(screen, feedback, height - 70);
+        String saveMessage = saveStatus == SaveStatus.FAILED ? "Save failed. Progress kept this session."
+                : saveStatus == SaveStatus.SAVED ? "Progress saved." : "";
+        backBufferGraphics.setColor(saveStatus == SaveStatus.FAILED ? Color.ORANGE : Color.GRAY);
+        drawShopCentered(screen, saveMessage, height - 52);
+        backBufferGraphics.setColor(Color.GRAY);
+        drawShopCentered(screen, "Up/Down: section   Left/Right: product", height - 37);
+        drawShopCentered(screen, "WASD also works   Space/Enter: confirm", height - 21);
+    }
+
+    private void drawShopShelf(Screen screen, List<ShopProduct> products, PlayerAssetsState assets,
+            String heading, String emptyText, int top, int size, int index, boolean active) {
+        int width = screen.getWidth();
+        drawShopText(heading, 31, top - 12, 12, active ? Color.GREEN : Color.WHITE, width - 110);
+        String count = products.isEmpty() ? "0 / 0" : (index + 1) + " / " + products.size();
+        drawShopText(count, width - 70, top - 12, 10, Color.GRAY, 52);
+        if (products.isEmpty()) {
+            backBufferGraphics.setColor(Color.DARK_GRAY);
+            backBufferGraphics.drawRect(31, top, width - 63, size);
+            backBufferGraphics.setColor(Color.GRAY);
+            drawShopCentered(screen, emptyText, top + size / 2);
+            return;
+        }
+
+        int first = index / 3 * 3;
+        int end = Math.min(products.size(), first + 3);
+        int rowWidth = (end - first) * size + (end - first - 1) * 10;
+        int startX = (width - rowWidth) / 2;
+        for (int productIndex = first; productIndex < end; productIndex++) {
+            drawShopCard(products.get(productIndex), assets,
+                    startX + (productIndex - first) * (size + 10), top, size,
+                    active && productIndex == index);
+        }
+        if (products.size() > 1) {
+            int cy = top + size / 2;
+            backBufferGraphics.setColor(active ? Color.GREEN : Color.GRAY);
+            backBufferGraphics.fillPolygon(new int[] {12, 18, 18}, new int[] {cy, cy - 5, cy + 5}, 3);
+            backBufferGraphics.fillPolygon(new int[] {width - 13, width - 19, width - 19},
+                    new int[] {cy, cy - 5, cy + 5}, 3);
+        }
+    }
+
+    private void drawShopCard(ShopProduct product, PlayerAssetsState assets,
+            int x, int y, int size, boolean selected) {
+        backBufferGraphics.setColor(selected ? Color.GREEN : Color.DARK_GRAY);
+        backBufferGraphics.drawRect(x, y, size, size);
+        boolean permanent = product.getCategory() == Category.UNLOCKABLE;
+        boolean owned = permanent && assets.getUnlockedContentIds().contains(product.getId());
+        Integer quantity = assets.getItemQuantities().get(product.getId());
+        String badge = owned ? "Owned" : !permanent ? "x" + (quantity == null ? 0 : quantity) : "";
+        drawShopText(badge, x + 7, y + 12, 9, Color.GRAY, size - 14);
+        backBufferGraphics.setColor(selected ? Color.GREEN : Color.WHITE);
+        drawShopCategoryIcon(permanent, x + size / 2 - 10, y + 20);
+        drawShopText(product.getName(), x + 9, y + 60, 11,
+                selected ? Color.GREEN : Color.WHITE, size - 18);
+        drawShopDescription(product.getDescription(), x + 9, y + 75, size - 18);
+        backBufferGraphics.setColor(Color.DARK_GRAY);
+        backBufferGraphics.drawLine(x + 9, y + size - 25, x + size - 9, y + size - 25);
+        String price = owned ? "Unlocked" : product.getPrice() + " C";
+        drawShopText(price, x + 9, y + size - 9, 11, owned ? Color.GRAY : Color.WHITE, size - 18);
+    }
+
+    /** Neutral placeholders until content owners supply agreed product artwork. */
+    private void drawShopCategoryIcon(boolean permanent, int x, int y) {
+        if (permanent) {
+            backBufferGraphics.drawRect(x + 5, y, 10, 9);
+            backBufferGraphics.fillRect(x, y + 8, 21, 15);
+            backBufferGraphics.setColor(Color.BLACK);
+            backBufferGraphics.fillRect(x + 9, y + 12, 3, 7);
+        } else {
+            backBufferGraphics.drawRect(x, y + 3, 20, 19);
+            backBufferGraphics.drawRect(x + 1, y + 4, 18, 17);
+            backBufferGraphics.drawLine(x + 1, y + 9, x + 19, y + 9);
+            backBufferGraphics.drawRect(x + 7, y + 1, 6, 4);
+        }
+    }
+
+    private void drawShopDescription(String description, int x, int y, int width) {
+        backBufferGraphics.setFont(fontRegular.deriveFont(10f));
+        backBufferGraphics.setColor(Color.GRAY);
+        FontMetrics metrics = backBufferGraphics.getFontMetrics();
+        String remaining = description.trim();
+        for (int line = 0; line < 2 && !remaining.isEmpty(); line++) {
+            String text = remaining;
+            if (line == 0 && metrics.stringWidth(text) > width) {
+                int end = text.length();
+                while (end > 1 && metrics.stringWidth(text.substring(0, end)) > width) end--;
+                int space = text.lastIndexOf(' ', end);
+                if (space > 0) end = space;
+                text = remaining.substring(0, end);
+                remaining = remaining.substring(end).trim();
             } else {
-                // Cancel charging when the ship is destroyed.
-                this.annihilator.cancelCharge();
-                this.spaceHeldSince = 0;
+                remaining = "";
+            }
+            drawShopLabel(text, x, y + line * 12, width);
+        }
+    }
+
+    private void drawShopText(String text, int x, int y, int size, Color color, int width) {
+        backBufferGraphics.setFont(fontRegular.deriveFont((float) size));
+        backBufferGraphics.setColor(color);
+        drawShopLabel(text, x, y, width);
+    }
+
+    private void drawShopCentered(final Screen screen, final String text, final int y) {
+        Font fitted = fontRegular.deriveFont(11f);
+        while (fitted.getSize() > 9
+                && backBufferGraphics.getFontMetrics(fitted).stringWidth(text) > screen.getWidth() - 32) {
+            fitted = fitted.deriveFont((float) fitted.getSize() - 1);
+        }
+        backBufferGraphics.setFont(fitted);
+        int x = Math.max(16, (screen.getWidth() - backBufferGraphics.getFontMetrics().stringWidth(text)) / 2);
+        drawShopLabel(text, x, y, screen.getWidth() - x - 16);
+    }
+
+    private void drawShopLabel(final String text, final int x, final int y, final int maxWidth) {
+        String label = text;
+        FontMetrics metrics = backBufferGraphics.getFontMetrics();
+        if (metrics.stringWidth(label) > maxWidth) {
+            while (!label.isEmpty() && metrics.stringWidth(label + "...") > maxWidth) {
+                label = label.substring(0, label.length() - 1);
+            }
+            label += "...";
+        }
+        backBufferGraphics.drawString(label, x, y);
+    }
+
+	public void drawSettingsMenu(final Screen screen, final int selectedOption) {
+		String[] options = { "Audio", "Controls", "Gameplay", "Back" };
+
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, "Settings", screen.getHeight() / 5);
+
+        for (int i = 0; i < options.length; i++) {
+            backBufferGraphics.setColor(
+					i == selectedOption ? Color.GREEN : Color.WHITE);
+			drawCenteredRegularString(screen, options[i],
+                    screen.getHeight() / 2
+							+ i * fontRegularMetrics.getHeight() * 2);
+        }
+
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, "Up/Down: select  Space: confirm",
+				screen.getHeight() / 8 * 7);
+    }
+
+    public void drawControlsSettings(final Screen screen,
+                                     final int selectedOption, final boolean waitingForKey) {
+        String[] options = {
+                "Move Left", "Move Right", "Fire", "Back"
+        };
+        String[] keys = {
+			getKeyDisplayText(ControlsConfig.getKey(ControlsConfig.LEFT)),
+			getKeyDisplayText(ControlsConfig.getKey(ControlsConfig.RIGHT)),
+			getKeyDisplayText(ControlsConfig.getKey(ControlsConfig.FIRE)),
+                ""
+        };
+
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, "Controls", screen.getHeight() / 5);
+
+        for (int i = 0; i < options.length; i++) {
+            String text = options[i];
+
+            if (i < 3) {
+                text += ": ";
+                text += waitingForKey && i == selectedOption
+                        ? "Press a key (Esc to cancel)" : keys[i];
             }
 
-            if (this.enemyShipSpecial != null) {
-                if (!this.enemyShipSpecial.isDestroyed()) {
-                    this.enemyShipSpecial.move(2, 0);
-                } else if (this.enemyShipSpecialExplosionCooldown.checkFinished()) {
-                    this.enemyShipSpecial = null;
+            backBufferGraphics.setColor(
+					i == selectedOption ? Color.GREEN : Color.WHITE);
+			drawCenteredRegularString(screen, text,
+                    screen.getHeight() / 2
+							+ i * fontRegularMetrics.getHeight() * 2);
+        }
+
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, "Up/Down: select  Space: change",
+				screen.getHeight() / 8 * 7);
+    }
+
+	public void drawGameplaySettings(final Screen screen, final int selectedOption) {
+        String[] options = { "Easy", "Normal", "Hard" };
+
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, "Gameplay", screen.getHeight() / 5);
+
+        for (int i = 0; i < options.length; i++) {
+            backBufferGraphics.setColor(
+					i == selectedOption ? Color.GREEN : Color.WHITE);
+			drawCenteredRegularString(screen, options[i],
+                    screen.getHeight() / 2
+							+ i * fontRegularMetrics.getHeight() * 2);
+        }
+
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, "Up/Down: select  Space: confirm",
+				screen.getHeight() / 8 * 7);
+    }
+
+    /**
+     * Draws the audio settings screen.
+     *
+     * @param screen
+     *            Screen to draw on.
+     * @param option
+     *            Option selected.
+     * @param bgmVolume
+     *            Current BGM volume, from 0 to 100.
+     * @param sfxVolume
+     *            Current SFX volume, from 0 to 100.
+     * @param muted
+     *            If the audio is muted.
+     */
+    public void drawAudioSettings(final Screen screen, final int option,
+                                  final int bgmVolume, final int sfxVolume, final boolean muted) {
+        String titleString = "Audio Settings";
+        String selectString = "Up/Down: select";
+        String adjustString = "Left/Right: adjust  M: mute";
+        String returnString = "Press Esc to return";
+        // In the order of the options: BGM volume, SFX volume, mute.
+		String[] optionStrings = { "BGM Volume", "SFX Volume", "Mute" };
+        // Values shown on the right side of each option.
+		String[] valueStrings = { Integer.toString(bgmVolume),
+				Integer.toString(sfxVolume), muted ? "ON" : "OFF" };
+        // Volumes shown as bars. Only the volume options have a bar.
+        int[] barVolumes = { bgmVolume, sfxVolume };
+
+        // Centered column that holds the option names, values, and bars.
+        int columnWidth = 200;
+        int columnLeft = screen.getWidth() / 2 - columnWidth / 2;
+        // Vertical position of the first option and the space between options.
+        int firstOptionY = screen.getHeight() / 3;
+        int optionSpacing = fontRegularMetrics.getHeight() * 4;
+        // Mute is the last option.
+        int muteIndex = optionStrings.length - 1;
+        // Space taken by the widest value, so the brackets do not move.
+        int valueRight = columnLeft + columnWidth;
+		int valueLeft = valueRight - fontRegularMetrics.stringWidth("< 100 >");
+        int valueCenter = (valueLeft + valueRight) / 2;
+        // Volume bars are drawn right below the volume names.
+        int barGap = 6;
+        int barHeight = 8;
+
+        // Title.
+        backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, titleString, screen.getHeight() / 8);
+
+        // Control instructions.
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, selectString,
+				screen.getHeight() / 5);
+		drawCenteredRegularString(screen, adjustString,
+				screen.getHeight() / 5 + fontRegularMetrics.getHeight());
+
+        // Options, one row each.
+        backBufferGraphics.setFont(fontRegular);
+        for (int i = 0; i < optionStrings.length; i++) {
+            // The selected option is green and the others are white.
+            if (i == option)
+                backBufferGraphics.setColor(Color.GREEN);
+            else
+                backBufferGraphics.setColor(Color.WHITE);
+            // Option name on the left edge of the column.
+			backBufferGraphics.drawString(optionStrings[i], columnLeft,
+					firstOptionY + optionSpacing * i);
+            // Value centered in the value space.
+			backBufferGraphics.drawString(valueStrings[i], valueCenter
+                            - fontRegularMetrics.stringWidth(valueStrings[i]) / 2,
+					firstOptionY + optionSpacing * i);
+            // Brackets at fixed positions around the volume values, to show
+            // that they can be changed with Left and Right.
+            if (i != muteIndex) {
+				backBufferGraphics.drawString("<", valueLeft,
+						firstOptionY + optionSpacing * i);
+				backBufferGraphics.drawString(">", valueRight
+						- fontRegularMetrics.stringWidth(">"),
+						firstOptionY + optionSpacing * i);
+            }
+            // Strike through the volume numbers while muted.
+            if (muted && i != muteIndex) {
+				int numberWidth = fontRegularMetrics
+						.stringWidth(valueStrings[i]);
+				backBufferGraphics.fillRect(valueCenter - numberWidth / 2 - 2,
+                        firstOptionY + optionSpacing * i
+                                - fontRegularMetrics.getAscent() / 2,
+						numberWidth + 4, 2);
+            }
+            // Volume bar below the volume names, gray while muted.
+            if (i < barVolumes.length) {
+                Color barColor;
+                if (muted)
+                    barColor = Color.GRAY;
+                else if (i == option)
+                    barColor = Color.GREEN;
+                else
+                    barColor = Color.WHITE;
+				drawVolumeBar(columnLeft,
+                        firstOptionY + optionSpacing * i + barGap,
+						columnWidth, barHeight, barVolumes[i], barColor);
+            }
+        }
+
+        // Return instruction near the bottom.
+        backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen, returnString,
+				screen.getHeight() / 8 * 7);
+    }
+
+    /**
+     * Draws a horizontal volume bar.
+     * The whole bar is drawn in dark gray, and the part up to the volume is
+     * filled with the given color.
+     *
+     * @param positionX
+     *            Left edge of the bar.
+     * @param positionY
+     *            Top edge of the bar.
+     * @param width
+     *            Width of the bar at volume 100.
+     * @param height
+     *            Height of the bar.
+     * @param volume
+     *            Volume to show, from 0 to 100.
+     * @param color
+     *            Color of the filled part.
+     */
+    private void drawVolumeBar(final int positionX, final int positionY,
+                               final int width, final int height, final int volume,
+                               final Color color) {
+        backBufferGraphics.setColor(Color.DARK_GRAY);
+		backBufferGraphics.fillRect(positionX, positionY, width, height);
+
+        backBufferGraphics.setColor(color);
+		backBufferGraphics.fillRect(positionX, positionY,
+				width * volume / 100, height);
+    }
+
+    /**
+     * Draws the Orbital Annihilator item as a short laser bolt that falls:
+     * the tail fades out at the top, and a bright pointed head blinks at the
+     * front (bottom).
+     *
+     * @param entity
+     *            Item to be drawn.
+     * @param positionX
+     *            Coordinates for the left side of the item.
+     * @param positionY
+     *            Coordinates for the upper side of the item.
+     */
+    private void drawFallingLaser(final Entity entity, final int positionX,
+                                  final int positionY) {
+        int w = entity.getWidth();
+        int h = entity.getHeight();
+        boolean blink = (System.currentTimeMillis() / 150) % 2 == 0;
+
+        // Body: red beam with a white core, more opaque towards the head.
+        int slices = h / 2;
+        for (int i = 0; i < slices; i++) {
+            int y = positionY + i * 2;
+            int alpha = 60 + (int) (195.0 * i / slices);
+
+            backBufferGraphics.setColor(new Color(255, 0, 0, alpha / 3));
+            backBufferGraphics.fillRect(positionX, y, w, 2);
+
+            backBufferGraphics.setColor(new Color(255, 0, 0, alpha));
+            backBufferGraphics.fillRect(positionX + 3, y, w - 6, 2);
+
+	backBufferGraphics.setColor(new Color(255, 255, 255, alpha));
+        backBufferGraphics.fillRect(positionX + w / 2 - 1, y, 2, 2);
+}
+
+// Head: bright triangle pointing down, blinking.
+int headTop = positionY + h - 8;
+int[] xs = { positionX + 1, positionX + w - 1, positionX + w / 2 };
+int[] ys = { headTop, headTop, positionY + h };
+    backBufferGraphics.setColor(blink ? Color.WHITE : Color.YELLOW);
+    backBufferGraphics.fillPolygon(xs, ys, 3);
+}
+
+    /**
+     * Draws a pixel-art sprite (2x2 pixels per cell) in the current color,
+     * the same way as the other entities of the game.
+     */
+    private void drawSprite(final boolean[][] image, final int x,
+                            final int y) {
+        for (int i = 0; i < image.length; i++) {
+            for (int j = 0; j < image[i].length; j++) {
+                if (image[i][j]) {
+                    backBufferGraphics.drawRect(x + i * 2, y + j * 2, 1, 1);
                 }
             }
-            if (this.enemyShipSpecial == null
-                    && this.enemyShipSpecialCooldown.checkFinished()) {
-                this.enemyShipSpecial = new EnemyShip();
-                this.enemyShipSpecialCooldown.reset();
-                this.logger.info("A special ship appears");
-            }
-            if (this.enemyShipSpecial != null
-                    && this.enemyShipSpecial.getPositionX() > this.width) {
-                this.enemyShipSpecial = null;
-                this.logger.info("The special ship has escaped");
-            }
-
-            updateBallMovement();
-
-            this.annihilator.update();
-            this.enemyShipFormation.update();
-            this.enemyShipFormation.shoot(this.bullets);
-        }
-
-        this.ship.update();
-
-        // Twin Cannon item: appears once in its level, after some kills.
-        if (!this.twinCanonSpawned && TwinCanon.isUnlocked(this.level)
-                && this.shipsDestroyed - this.shipsDestroyedAtStart >= TwinCanon.SPAWN_KILLS) {
-            this.twinCanonSpawned = true;
-            this.twinCanonItem = new TwinCanon(
-                    30 + (int) (Math.random() * (this.width - 60)), 0);
-        }
-
-        // The Twin Cannon item falls, and is lost if it leaves the screen.
-        if (this.twinCanonItem != null) {
-            this.twinCanonItem.update();
-            if (this.twinCanonItem.getPositionY() > this.height) {
-                this.twinCanonItem = null;
-            }
-        }
-
-        if (this.inputDelay.checkFinished() && !this.levelFinished) {
-            this.itemManager.update(this.ship);
-
-            if (!this.ship.isDestroyed()) {
-                this.itemManager.checkCollisions(this.ship);
-            }
-
-            clampShipPosition();
-            clampBallPositionY();
-        }
-
-        manageCollisions();
-        manageGrenades();
-        manageBallContact();
-
-        if (this.annihilator.isFiring()) {
-            manageAnnihilatorBeam();
-        }
-
-        cleanBullets();
-        this.particleSystem.update();
-        draw();
-
-        if (!this.levelFinished) {
-            if (this.lives == 0) {
-                this.levelFinished = true;
-                this.stageCleared = false;
-                this.screenFinishedCooldown.reset();
-                this.logger.info("Stage " + this.level + " failed.");
-            } else if (this.enemyShipFormation.isEmpty()) {
-                if (this.currentWave < this.waves.size() - 1) {
-                    startNextWave();
-                } else {
-                    this.levelFinished = true;
-                    this.stageCleared = true;
-                    this.screenFinishedCooldown.reset();
-                    this.logger.info("Stage " + this.level + " cleared.");
-                }
-            }
-        }
-
-        if (this.levelFinished && this.runSession != null) {
-            this.runSession.stopActiveSegment(System.nanoTime());
-        }
-
-        if (this.levelFinished && this.screenFinishedCooldown.checkFinished()) {
-            this.isRunning = false;
         }
     }
 
     /**
-     * Copies the wave list after checking that it can be played.
+     * Draws the Cluster Grenade item with its pixel-art sprite, so that
+     * players recognize it when it falls.
+     *
+     * @param x Coordinate for the left side of the item.
+     * @param y Coordinate for the upper side of the item.
      */
-    static List<GameSettings> copyWaves(final List<GameSettings> waves) {
-        if (waves == null || waves.isEmpty()) {
-            throw new IllegalArgumentException("A stage must contain at least one wave.");
-        }
-        List<GameSettings> copy = new ArrayList<GameSettings>(waves);
-        for (int i = 0; i < copy.size(); i++) {
-            if (copy.get(i) == null) {
-                throw new IllegalArgumentException("Wave " + (i + 1) + " must not be null.");
-            }
-        }
-        return copy;
+    public void drawGrenadeItem(final int x, final int y) {
+        backBufferGraphics.setColor(Color.WHITE);
+        drawSprite(ClusterGrenadeItem.getSprite(), x, y);
     }
 
     /**
-     * Replaces the empty formation with the next wave's formation.
+     * Draws a grenade launched by the player ship: a pixel-art grenade
+     * with a halo.
+     *
+     * @param grenade Grenade to draw.
      */
-    private void startNextWave() {
-        this.logger.info("Stage " + this.level + " wave " + (this.currentWave + 1) + " cleared.");
-        this.currentWave++;
-        this.gameSettings = this.waves.get(this.currentWave);
-        this.enemyShipFormation = new EnemyShipFormation(this.gameSettings);
-        this.enemyShipFormation.attach(this);
-        this.logger.info("Stage " + this.level + " wave " + (this.currentWave + 1)
-                + " of " + this.waves.size() + " started.");
+    public void drawGrenade(final Grenade grenade) {
+        Graphics g = backBufferGraphics;
+        int x = grenade.getPositionX();
+        int y = grenade.getPositionY();
+        int w = grenade.getWidth();
+        int h = grenade.getHeight();
+
+        // Halo around the grenade.
+        g.setColor(new Color(255, 140, 0, 50));
+        g.fillOval(x - 10, y - 10, w + 20, h + 20);
+        g.setColor(new Color(255, 170, 0, 100));
+        g.fillOval(x - 5, y - 5, w + 10, h + 10);
+
+        // Grenade.
+        g.setColor(grenade.getColor());
+        drawSprite(Grenade.getSprite(), x, y);
     }
 
     /**
-     * Draws the elements associated with the screen.
+     * Draws a fragment of an exploded grenade: a pixel-art spark with a halo
+     * that fades out.
+     *
+     * @param fragment Fragment to draw.
      */
-    private void draw() {
-        drawManager.initDrawing(this);
+    public void drawGrenadeFragment(final GrenadeFragment fragment) {
+        Graphics g = backBufferGraphics;
+        int x = fragment.getPositionX();
+        int y = fragment.getPositionY();
+        int cx = x + fragment.getWidth() / 2;
+        int cy = y + fragment.getHeight() / 2;
 
-        if (this.annihilator.isCharging() || this.annihilator.isFiring()) {
-            drawManager.drawOrbitalAnnihilator(
-                    this.ship,
-                    OrbitalAnnihilator.BEAM_WIDTH,
-                    SEPARATION_LINE_HEIGHT,
-                    this.annihilator.isFiring(),
-                    this.annihilator.getChargeProgress()
-            );
-        }
+        // The halo fades out while the fragment flies away.
+        double fade = 1.0 - 0.6 * fragment.getProgress();
+        g.setColor(new Color(255, 140, 0, (int) (60 * fade)));
+        g.fillOval(cx - 11, cy - 11, 22, 22);
+        g.setColor(new Color(255, 190, 0, (int) (110 * fade)));
+        g.fillOval(cx - 7, cy - 7, 14, 14);
 
-        drawManager.drawEntity(this.ship, this.ship.getPositionX(), this.ship.getPositionY());
-
-        if (this.ship.isShieldActive() && !this.ship.isDestroyed()) {
-            drawManager.drawShield(this, this.ship);
-        }
-
-        if (this.enemyShipSpecial != null) {
-            drawManager.drawEntity(this.enemyShipSpecial,
-                    this.enemyShipSpecial.getPositionX(),
-                    this.enemyShipSpecial.getPositionY());
-        }
-
-        enemyShipFormation.draw();
-
-        for (Bullet bullet : this.bullets) {
-            drawManager.drawEntity(bullet, bullet.getPositionX(), bullet.getPositionY());
-        }
-
-        for (Grenade grenade : this.grenades) {
-            drawManager.drawGrenade(grenade);
-        }
-        for (GrenadeFragment fragment : this.fragments) {
-            drawManager.drawGrenadeFragment(fragment);
-        }
-
-        this.itemManager.draw(this.drawManager);
-
-        if (this.twinCanonItem != null) {
-            drawManager.drawEntity(this.twinCanonItem,
-                    this.twinCanonItem.getPositionX(),
-                    this.twinCanonItem.getPositionY());
-        }
-
-        // Interface.
-        drawManager.drawScore(this, this.score);
-        drawManager.drawLives(this, this.lives);
-        drawManager.drawGrenadeCount(this, this.ship.getGrenadeCount());
-        drawManager.drawBuffs(this, BuffHud.buildLines(
-                this.itemManager.getBuffManager().getActiveBuffsRemainingTime(),
-                System.currentTimeMillis()));
-
-        if (this.annihilator.isReady()) {
-            drawManager.drawAnnihilatorReady(this);
-        }
-        if (this.level == OrbitalAnnihilator.REQUIRED_LEVEL) {
-            drawManager.drawAnnihilatorGauge(this, this.annihilator.getChargeProgress());
-        }
-
-        drawManager.drawHorizontalLine(this, SEPARATION_LINE_HEIGHT - 1);
-
-        // Countdown to game start.
-        if (!this.inputDelay.checkFinished()) {
-            int countdown = (int) ((INPUT_DELAY
-                    - (System.currentTimeMillis() - this.gameStartTime)) / 1000);
-            playCountdownSound(countdown);
-            drawManager.drawCountDown(this, this.level, countdown, this.bonusLife);
-            drawManager.drawHorizontalLine(this, this.height / 2 - this.height / 12);
-            drawManager.drawHorizontalLine(this, this.height / 2 + this.height / 12);
-        }
-
-        drawManager.drawParticles(this.particleSystem);
-
-        if (this.visibleAchievement != null) {
-            drawManager.drawAchievementNotice(this, this.visibleAchievement);
-        }
-
-        drawManager.completeDrawing(this);
+        // Spark with a bright center.
+        g.setColor(fragment.getColor());
+        drawSprite(GrenadeFragment.getSprite(), x, y);
+        g.setColor(Color.WHITE);
+        g.fillRect(cx - 1, cy - 1, 2, 2);
     }
 
     /**
-     * Cleans bullets that go off screen.
+     * Draws the number of grenades left, when the ship has some.
+     *
+     * @param screen Screen to draw on.
+     * @param grenades Number of grenades left.
      */
-    private void cleanBullets() {
-        Set<Bullet> recyclable = new HashSet<Bullet>();
-        for (Bullet bullet : this.bullets) {
-            bullet.update();
-            if (bullet.getPositionY() < SEPARATION_LINE_HEIGHT
-                    || bullet.getPositionY() > this.height) {
-                recyclable.add(bullet);
-            }
-        }
-        this.bullets.removeAll(recyclable);
-        BulletPool.recycle(recyclable);
-    }
-
-    /**
-     * Manages collisions between bullets and ships.
-     */
-    private void manageCollisions() {
-        if (this.levelFinished) {
+    public void drawGrenadeCount(final Screen screen, final int grenades) {
+        if (grenades <= 0) {
             return;
         }
-        Set<Bullet> recyclable = new HashSet<Bullet>();
-        for (Bullet bullet : this.bullets) {
-            if (bullet.getSpeed() > 0) {
-                if (checkCollision(bullet, this.ship) && !this.levelFinished) {
-                    recyclable.add(bullet);
-                    if (!this.ship.isChameleonHullActive()) {
-                        if (!this.ship.isDestroyed()) {
-                            if (this.ship.isShieldActive()) {
-                                this.logger.info("Enemy shot absorbed by Energy Shield.");
-                            } else {
-                                this.ship.destroy();
-                                this.ship.triggerDamageFeedback();
-                                this.particleSystem.spawnPlayerExplosion(
-                                        this.ship.getPositionX() + this.ship.getWidth() / 2,
-                                        this.ship.getPositionY() + this.ship.getHeight() / 2);
-                                this.lives = Math.max(0, this.lives - 1);
-                                this.itemManager.getBuffManager().resetAllBuffs(this.ship);
-                                if (this.lives == 1 && !this.isLowHealthBGM) {
-                                    AudioManager.playBGM("audio/bgm/music_game_urgent.wav");
-                                    this.isLowHealthBGM = true;
-                                }
-                                this.logger.info("Hit on player ship, " + this.lives + " lives remaining.");
-                            }
-                        }
-                    }
-                }
-            } else {
-                for (EnemyShip enemyShip : this.enemyShipFormation) {
-                    if (!enemyShip.isDestroyed() && checkCollision(bullet, enemyShip)) {
-                        this.score += enemyShip.getPointValue();
-                        this.shipsDestroyed++;
-                        recordEnemyDefeat(enemyShip);
-                        this.enemyShipFormation.destroy(enemyShip);
-                        this.particleSystem.spawnEnemyExplosion(
-                                enemyShip.getPositionX() + enemyShip.getWidth() / 2,
-                                enemyShip.getPositionY() + enemyShip.getHeight() / 2);
-
-                        tryDropChameleonHull(enemyShip);
-
-                        // Orbital Annihilator: small chance, level 7, once.
-                        if (!this.annihilatorDroppedThisLevel
-                                && this.level == OrbitalAnnihilator.REQUIRED_LEVEL
-                                && Math.random() < ANNIHILATOR_DROP_CHANCE) {
-                            this.itemManager.spawnItem(new AnnihilatorItem(
-                                    enemyShip.getPositionX(),
-                                    enemyShip.getPositionY(),
-                                    this.annihilator));
-                            this.annihilatorDroppedThisLevel = true;
-                            this.logger.info("Orbital Annihilator dropped from enemy ship.");
-                        }
-
-                        if (!this.shieldDroppedThisLevel) {
-                            boolean shouldDrop = (Math.random() < 0.15) || (this.enemyShipFormation.isEmpty());
-                            if (shouldDrop) {
-                                this.itemManager.spawnItem(new ShieldItem(
-                                        enemyShip.getPositionX(),
-                                        enemyShip.getPositionY()
-                                ));
-                                this.shieldDroppedThisLevel = true;
-                                this.logger.info("Shield item dropped from enemy ship at ("
-                                        + enemyShip.getPositionX() + ", "
-                                        + enemyShip.getPositionY() + ").");
-                            }
-                        }
-
-                        tryDropGrenade(enemyShip);
-                        recyclable.add(bullet);
-                    }
-                }
-
-                if (this.enemyShipSpecial != null
-                        && !this.enemyShipSpecial.isDestroyed()
-                        && checkCollision(bullet, this.enemyShipSpecial)) {
-                    this.score += this.enemyShipSpecial.getPointValue();
-                    this.shipsDestroyed++;
-                    recordEnemyDefeat(this.enemyShipSpecial);
-
-                    if (!this.hyperfireDroppedThisLevel) {
-                        this.itemManager.spawnItem(new Hyperfire(
-                                this.enemyShipSpecial.getPositionX(),
-                                this.enemyShipSpecial.getPositionY()
-                        ));
-                        this.hyperfireDroppedThisLevel = true;
-                        this.logger.info("Hyperfire dropped from red UFO.");
-                    }
-
-                    this.particleSystem.spawnEnemyExplosion(
-                            this.enemyShipSpecial.getPositionX() + this.enemyShipSpecial.getWidth() / 2,
-                            this.enemyShipSpecial.getPositionY() + this.enemyShipSpecial.getHeight() / 2);
-                    tryDropChameleonHull(this.enemyShipSpecial);
-
-                    this.enemyShipSpecial.destroy();
-                    this.enemyShipSpecialExplosionCooldown.reset();
-                    recyclable.add(bullet);
-                }
-
-                // Shooting the Twin Cannon item collects it.
-                if (this.twinCanonItem != null && checkCollision(bullet, this.twinCanonItem)) {
-                    this.itemManager.getBuffManager().addBuff(this.twinCanonItem, this.ship);
-                    this.twinCanonItem = null;
-                    recyclable.add(bullet);
-                }
-            }
-        }
-        this.bullets.removeAll(recyclable);
-        BulletPool.recycle(recyclable);
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.ORANGE);
+        backBufferGraphics.drawString("GRENADE [G] x" + grenades, 10, 55);
     }
 
     /**
-     * Each destroyed enemy ship has a chance to drop a Cluster Grenade item.
+     * Draws the names of the active buffs, top right, under the separator.
+     *
+     * @param screen Screen to draw on.
+     * @param lines Buff names to show.
      */
-    private void tryDropGrenade(final EnemyShip enemyShip) {
-        if (this.grenadeDropsThisLevel < MAX_GRENADE_DROPS_PER_LEVEL
-                && Math.random() < GRENADE_DROP_CHANCE) {
-            this.grenadeDropsThisLevel++;
-            this.itemManager.spawnItem(new ClusterGrenadeItem(
-                    enemyShip.getPositionX(), enemyShip.getPositionY()));
-            this.logger.info("Grenade item dropped from enemy ship at ("
-                    + enemyShip.getPositionX() + ", "
-                    + enemyShip.getPositionY() + ").");
+    public void drawBuffs(final Screen screen, final List<String> lines) {
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.CYAN);
+        int y = 62;
+        for (String line : lines) {
+            int textWidth = backBufferGraphics.getFontMetrics().stringWidth(line);
+            backBufferGraphics.drawString(line,
+                    screen.getWidth() - textWidth - 10, y);
+            y += 20;
         }
     }
 
     /**
-     * Moves the grenades and their fragments.
+     * Draws a blinking message in the top bar when the Orbital Annihilator
+     * is ready to be used.
+     *
+     * @param screen
+     *            Screen to draw on.
      */
-    private void manageGrenades() {
-        Set<Grenade> exploded = new HashSet<Grenade>();
-        for (Grenade grenade : this.grenades) {
-            grenade.update();
+    public void drawAnnihilatorReady(final Screen screen) {
+        boolean blink = (System.currentTimeMillis() / 300) % 2 == 0;
+        backBufferGraphics.setColor(blink ? Color.RED : Color.WHITE);
+        drawCenteredRegularString(screen, "HOLD SPACE = LASER", 78);
+    }
 
-            boolean impact = false;
-            for (EnemyShip enemyShip : this.enemyShipFormation) {
-                if (!enemyShip.isDestroyed() && checkCollision(grenade, enemyShip)) {
-                    impact = true;
-                    break;
+    /**
+     * Dessine un bouclier protecteur autour du vaisseau.
+     *
+     * @param screen Écran de jeu cible.
+     * @param ship Vaisseau à entourer.
+     */
+	public void drawShield(final Screen screen, final Entity ship) {
+		backBufferGraphics.setColor(new Color(0, 200, 255, 120)); // Cyan semi-transparent
+
+        int padding = 4;
+        int x = ship.getPositionX() - padding;
+        int y = ship.getPositionY() - padding;
+        int width = ship.getWidth() + (padding * 2);
+        int height = ship.getHeight() + (padding * 2);
+
+        // Dessine l'intérieur lumineux du bouclier
+        backBufferGraphics.fillOval(x, y, width, height);
+
+        // Dessine le contour plus net du bouclier
+		backBufferGraphics.setColor(Color.CYAN);
+        backBufferGraphics.drawOval(x, y, width, height);
+    }
+
+    private String getKeyDisplayText(final int keyCode) {
+        switch (keyCode) {
+            case java.awt.event.KeyEvent.VK_LEFT:
+                return "Left Arrow";
+            case java.awt.event.KeyEvent.VK_RIGHT:
+                return "Right Arrow";
+            case java.awt.event.KeyEvent.VK_UP:
+                return "Up Arrow";
+            case java.awt.event.KeyEvent.VK_DOWN:
+                return "Down Arrow";
+            case java.awt.event.KeyEvent.VK_SPACE:
+                return "Space";
+            default:
+                if (keyCode >= java.awt.event.KeyEvent.VK_A
+                        && keyCode <= java.awt.event.KeyEvent.VK_Z) {
+                    return String.valueOf((char) keyCode);
                 }
+                return java.awt.event.KeyEvent.getKeyText(keyCode);
+        }
+    }
+
+    public void initDrawing(final Screen screen) {
+		backBuffer = new BufferedImage(screen.getWidth(), screen.getHeight(),
+				BufferedImage.TYPE_INT_RGB);
+
+		graphics = frame == null ? null : frame.getGraphics();
+		backBufferGraphics = backBuffer.getGraphics();
+
+		backBufferGraphics.setColor(Color.BLACK);
+		backBufferGraphics
+				.fillRect(0, 0, screen.getWidth(), screen.getHeight());
+		screen.drawBackground(backBufferGraphics);
+
+		fontRegularMetrics = backBufferGraphics.getFontMetrics(fontRegular);
+		fontBigMetrics = backBufferGraphics.getFontMetrics(fontBig);
+
+		// drawBorders(screen);
+		// drawGrid(screen);
+	}
+
+    public void completeDrawing(final Screen screen) {
+		try {
+			if (graphics != null)
+				graphics.drawImage(backBuffer, frame.getInsets().left,
+						frame.getInsets().top, frame);
+		} finally {
+			backBufferGraphics.dispose();
+			if (graphics != null)
+				graphics.dispose();
+		}
+	}
+
+    public void drawNameInput(final Screen screen, final char[] name,
+			final int nameCharSelected) {
+		drawNameInputAt(screen, name, nameCharSelected, screen.getHeight()
+				/ 4 + fontRegularMetrics.getHeight() * 10,
+				fontRegularMetrics.getHeight() * 2);
+	}
+
+    private void drawNameInputAt(final Screen screen, final char[] name,
+			final int nameCharSelected, final int y, final int spacing) {
+		String newRecordString = "New Record!";
+		String introduceNameString = "Introduce name:";
+
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredRegularString(screen, newRecordString, y);
+		backBufferGraphics.setColor(Color.WHITE);
+		drawCenteredRegularString(screen, introduceNameString, y + spacing);
+
+		// 3 letters name.
+		int positionX = screen.getWidth()
+				/ 2
+				- (fontRegularMetrics.getWidths()[name[0]]
+						+ fontRegularMetrics.getWidths()[name[1]]
+						+ fontRegularMetrics.getWidths()[name[2]]
+								+ fontRegularMetrics.getWidths()[' ']) / 2;
+
+		for (int i = 0; i < 3; i++) {
+			if (i == nameCharSelected)
+				backBufferGraphics.setColor(Color.GREEN);
+			else
+				backBufferGraphics.setColor(Color.WHITE);
+
+			positionX += fontRegularMetrics.getWidths()[name[i]] / 2;
+			positionX = i == 0 ? positionX
+					: positionX
+							+ (fontRegularMetrics.getWidths()[name[i - 1]]
+									+ fontRegularMetrics.getWidths()[' ']) / 2;
+
+			backBufferGraphics.drawString(Character.toString(name[i]),
+					positionX,
+					y + spacing * 2);
+		}
+	}
+
+    public void drawAchievementNotice(final Screen screen,
+			final Achievement achievement) {
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredRegularString(screen, "Achievement unlocked: "
+				+ achievement.getName(), screen.getHeight() / 7);
+		backBufferGraphics.setColor(Color.WHITE);
+		drawCenteredRegularString(screen, achievement.getCondition(),
+				screen.getHeight() / 7 + fontRegularMetrics.getHeight());
+	}
+
+    public void drawAchievementResults(final Screen screen, final int score,
+			final int lives, final int enemies, final float accuracy,
+			final boolean isNewRecord, final char[] name, final int selected,
+			final List<Achievement> achievements, final boolean acceptsInput, final int failedStage) {
+        drawAchievementResults(screen,score,lives,enemies,accuracy,isNewRecord,name,selected,
+                achievements,acceptsInput,failedStage,false);
+    }
+
+    public void drawAchievementResults(final Screen screen, final int score,
+			final int lives, final int enemies, final float accuracy,
+			final boolean isNewRecord, final char[] name, final int selected,
+			final List<Achievement> achievements, final boolean acceptsInput, final int failedStage, final boolean gameCleared) {
+		int spacing = fontRegularMetrics.getHeight();
+		int y = fontBigMetrics.getHeight() + 10;
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen, gameCleared ? "Game Cleared!" : "Game Over", y);
+        if (failedStage > 0) {
+            y += spacing;
+            backBufferGraphics.setColor(Color.RED);
+            drawCenteredRegularString(screen, "Stage " + failedStage + " Failed", y);
+        }
+		y += spacing * 2;
+		backBufferGraphics.setColor(Color.WHITE);
+		String[] results = { "Score " + score, "Lives remaining " + lives,
+				"Enemies destroyed " + enemies,
+				String.format("Accuracy %.2f%%", accuracy * 100) };
+		for (String result : results) {
+			drawCenteredRegularString(screen, result, y);
+			y += spacing;
+		}
+		if (isNewRecord) {
+			y += spacing;
+			drawNameInputAt(screen, name, selected, y, spacing);
+			y += spacing * 3;
+		}
+		y += spacing;
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredRegularString(screen, "New achievements:", y);
+		backBufferGraphics.setColor(Color.WHITE);
+		for (Achievement achievement : achievements) {
+			y += spacing;
+			drawCenteredRegularString(screen, achievement.getName(), y);
+		}
+		backBufferGraphics.setColor(acceptsInput ? Color.GREEN : Color.GRAY);
+		drawCenteredRegularString(screen, "Space: play again   Esc: menu",
+				screen.getHeight() - spacing);
+	}
+
+    public void drawAchievementList(final Screen screen, final RecordsService service, int y) {
+        for (Achievement achievement : Achievement.values()) {
+            Long unlocked = service.getUnlockTime(achievement);
+            backBufferGraphics.setColor(unlocked == null ? Color.WHITE : Color.GREEN);
+            drawCenteredRegularString(screen, achievement.getName() + (unlocked == null ? " [Locked]" : " [Unlocked]"), y);
+            backBufferGraphics.setColor(Color.GRAY);
+            drawCenteredRegularString(screen, achievement.getCondition(),y+fontRegularMetrics.getHeight());
+            if (unlocked != null) drawCenteredRegularString(screen,"Unlocked: " + DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(unlocked)), y+fontRegularMetrics.getHeight()*2);
+            y += fontRegularMetrics.getHeight()*3+4;
+        }
+    }
+
+    public void drawMenu(final Screen screen, final int option) {
+        String[] labels={"Play","High scores","Records & Achievements","Settings","Exit"};
+        int[] codes={2,3,9,4,0};
+        int y=screen.getHeight()/3*2;
+        for (int i=0;i<labels.length;i++) {
+            backBufferGraphics.setColor(option==codes[i]?Color.GREEN:Color.WHITE);
+            drawCenteredRegularString(screen,labels[i],y+i*fontRegularMetrics.getHeight()*3/2);
+        }
+    }
+
+    public void drawRecordsPage(final Screen screen,
+			final RecordsService service, final int tab) {
+		backBufferGraphics.setColor(Color.GREEN);
+		drawCenteredBigString(screen,
+				tab == 0 ? "Run Records" : "Achievements", screen.getHeight() / 9);
+		backBufferGraphics.setColor(Color.GRAY);
+		drawCenteredRegularString(screen,
+				"Left/Right: switch   Esc/Space: return", screen.getHeight() / 6);
+		int y = screen.getHeight() / 6 + fontRegularMetrics.getHeight() * 2;
+		if (tab == 0) {
+			backBufferGraphics.setColor(Color.WHITE);
+			drawCenteredRegularString(screen, "Personal bests", y);
+			if (service.getRecordCount() == 0) {
+				drawCenteredRegularString(screen, "No completed runs yet.",
+						y + fontRegularMetrics.getHeight());
+			} else {
+				drawCenteredRegularString(screen, "Highest score: "
+						+ service.getHighestScore(), y + fontRegularMetrics.getHeight());
+				drawCenteredRegularString(screen, "Most enemies: "
+						+ service.getMostEnemiesDefeated(),
+						y + fontRegularMetrics.getHeight() * 2);
+				drawCenteredRegularString(screen, "Longest survival: "
+						+ service.getLongestSurvivalMillis() / 1000.0 + "s",
+						y + fontRegularMetrics.getHeight() * 3);
+			}
+			y += fontRegularMetrics.getHeight() * 4;
+			drawCenteredRegularString(screen, "Top completed runs", y);
+			List<RunRecord> runs = service.getTopRuns();
+			if (runs.isEmpty()) {
+				drawCenteredRegularString(screen, "No completed runs yet.",
+						y + fontRegularMetrics.getHeight() * 2);
+			} else {
+				int index = 1;
+				for (RunRecord run : runs) {
+					y += fontRegularMetrics.getHeight();
+					drawCenteredRegularString(screen, String.format(
+							"%2d. %d pts  %d enemies  %.1fs", index++,
+							run.getScore(), run.getEnemiesDefeated(),
+							run.getActiveDurationMillis() / 1000.0), y);
+				}
+			}
+		} else {
+            drawAchievementList(screen,service,y);
+        }
+		backBufferGraphics.setColor(Color.GRAY);
+		String status = service.getSaveError();
+		String message = status == null
+				? (service.getLoadWarning() == null ? "Profile ready" : "Profile restored from backup")
+				: (status.startsWith("Saving") ? "Saving profile..."
+						: "Profile error - check game log");
+		drawCenteredRegularString(screen, message,
+				screen.getHeight() - fontRegularMetrics.getHeight());
+	}
+	/**
+	 * Draws every live explosion particle.
+	 */
+	public void drawParticles(final vfx.ParticleSystem particleSystem) {
+		for (vfx.Particle p : particleSystem.getParticles()) {
+			backBufferGraphics.setColor(p.getColor());
+			backBufferGraphics.fillRect(p.getX(), p.getY(), p.getSize(),
+					p.getSize());
+		}
+	}
+
+    /** Draws earned points without changing the existing score HUD. */
+    public void drawFloatingScores(final FloatingScoreHud hud, final Screen screen) {
+        hud.draw((java.awt.Graphics2D) backBufferGraphics,
+                screen.getWidth(), screen.getHeight());
+    }
+
+	/**
+	 * Draws the ship selection screen, listing every selectable ship with its
+	 * stats and marking the highlighted one.
+	 *
+	 * @param screen
+	 *            Screen to draw on.
+	 * @param selectedIndex
+	 *            Index of the currently highlighted ship.
+	 * @param shipTypes
+	 *            Ships available for selection, in display order.
+	 */
+    public void drawShipSelection(final Screen screen, final ShipType[] shipTypes,
+                                  final int selectedIndex) {
+        String titleString = "SELECT SHIP";
+        String instructionsString = "PRESS SPACE TO LAUNCH";
+
+        backBufferGraphics.setColor(Color.GREEN);
+        drawCenteredRegularString(screen, titleString, screen.getHeight() / 6);
+
+        int startY = screen.getHeight() / 3;
+        int spacing = 85;
+
+        for (int i = 0; i < shipTypes.length; i++) {
+            ShipType type = shipTypes[i];
+            boolean isSelected = (i == selectedIndex);
+
+            if (isSelected) {
+                entity.Ship previewShip = new entity.Ship(screen.getWidth() / 2 - 13,
+                        startY + i * spacing - 40, type);
+                drawEntity(previewShip, screen.getWidth() / 2 - 13, startY + i * spacing - 40);
             }
-            if (!impact && this.enemyShipSpecial != null
-                    && !this.enemyShipSpecial.isDestroyed()
-                    && checkCollision(grenade, this.enemyShipSpecial)) {
-                impact = true;
-            }
 
-            if (impact || grenade.hasReachedAltitude()) {
-                exploded.add(grenade);
-                this.fragments.addAll(GrenadeFragment.explode(
-                        grenade.getCenterX(), grenade.getCenterY()));
-            }
-        }
-        this.grenades.removeAll(exploded);
+            String name = (isSelected ? "> " : "") + type.getName() + (isSelected ? " <" : "");
+            String stats = String.format("SPEED: %d | HP: %d | RELOAD: %dMS",
+                    type.getSpeed(), type.getMaxLives(), type.getShootingInterval());
 
-        Set<GrenadeFragment> expired = new HashSet<GrenadeFragment>();
-        for (GrenadeFragment fragment : this.fragments) {
-            fragment.update();
-
-            boolean used = false;
-            for (EnemyShip enemyShip : this.enemyShipFormation) {
-                if (!enemyShip.isDestroyed() && checkCollision(fragment, enemyShip)) {
-                    this.score += enemyShip.getPointValue();
-                    this.shipsDestroyed++;
-                    recordEnemyDefeat(enemyShip);
-                    this.enemyShipFormation.destroy(enemyShip);
-                    this.particleSystem.spawnEnemyExplosion(
-                            enemyShip.getPositionX() + enemyShip.getWidth() / 2,
-                            enemyShip.getPositionY() + enemyShip.getHeight() / 2);
-                    tryDropGrenade(enemyShip);
-                    tryDropChameleonHull(enemyShip);
-                    used = true;
-                    break;
-                }
-            }
-
-            if (!used && this.enemyShipSpecial != null
-                    && !this.enemyShipSpecial.isDestroyed()
-                    && checkCollision(fragment, this.enemyShipSpecial)) {
-                this.score += this.enemyShipSpecial.getPointValue();
-                this.shipsDestroyed++;
-                recordEnemyDefeat(this.enemyShipSpecial);
-                if (!this.hyperfireDroppedThisLevel) {
-                    this.itemManager.spawnItem(new Hyperfire(
-                            this.enemyShipSpecial.getPositionX(),
-                            this.enemyShipSpecial.getPositionY()));
-                    this.hyperfireDroppedThisLevel = true;
-                    this.logger.info("Hyperfire dropped from red UFO.");
-                }
-                this.particleSystem.spawnEnemyExplosion(
-                        this.enemyShipSpecial.getPositionX() + this.enemyShipSpecial.getWidth() / 2,
-                        this.enemyShipSpecial.getPositionY() + this.enemyShipSpecial.getHeight() / 2);
-                tryDropChameleonHull(this.enemyShipSpecial);
-                this.enemyShipSpecial.destroy();
-                this.enemyShipSpecialExplosionCooldown.reset();
-                used = true;
-            }
-
-            if (used || fragment.isExpired()) {
-                expired.add(fragment);
-            }
-        }
-        this.fragments.removeAll(expired);
-    }
-
-    /**
-     * Applies the Orbital Annihilator beam.
-     */
-    private void manageAnnihilatorBeam() {
-        if (this.levelFinished) {
-            return;
-        }
-        for (EnemyShip enemyShip : this.enemyShipFormation) {
-            if (!enemyShip.isDestroyed() && OrbitalAnnihilator.hits(this.ship, enemyShip)) {
-                this.score += enemyShip.getPointValue();
-                this.shipsDestroyed++;
-                recordEnemyDefeat(enemyShip);
-                this.enemyShipFormation.destroy(enemyShip);
-                this.particleSystem.spawnEnemyExplosion(
-                        enemyShip.getPositionX() + enemyShip.getWidth() / 2,
-                        enemyShip.getPositionY() + enemyShip.getHeight() / 2);
-                tryDropChameleonHull(enemyShip);
-            }
+            backBufferGraphics.setColor(isSelected ? Color.GREEN : Color.GRAY);
+            drawCenteredRegularString(screen, name, startY + i * spacing);
+            drawCenteredRegularString(screen, stats, startY + i * spacing + 20);
         }
 
-        if (this.enemyShipSpecial != null
-                && !this.enemyShipSpecial.isDestroyed()
-                && OrbitalAnnihilator.hits(this.ship, this.enemyShipSpecial)) {
-            this.score += this.enemyShipSpecial.getPointValue();
-            this.shipsDestroyed++;
-            recordEnemyDefeat(this.enemyShipSpecial);
-            this.particleSystem.spawnEnemyExplosion(
-                    this.enemyShipSpecial.getPositionX() + this.enemyShipSpecial.getWidth() / 2,
-                    this.enemyShipSpecial.getPositionY() + this.enemyShipSpecial.getHeight() / 2);
-            this.enemyShipSpecial.destroy();
-            tryDropChameleonHull(this.enemyShipSpecial);
-            this.enemyShipSpecialExplosionCooldown.reset();
-        }
-
-        Set<Bullet> neutralized = new HashSet<Bullet>();
-        for (Bullet bullet : this.bullets) {
-            if (bullet.getSpeed() > 0 && OrbitalAnnihilator.hits(this.ship, bullet)) {
-                neutralized.add(bullet);
-            }
-        }
-        this.bullets.removeAll(neutralized);
-        BulletPool.recycle(neutralized);
-    }
-
-    /**
-     * Checks if two entities are colliding.
-     */
-    private boolean checkCollision(final Entity a, final Entity b) {
-        int centerAX = a.getPositionX() + a.getWidth() / 2;
-        int centerAY = a.getPositionY() + a.getHeight() / 2;
-        int centerBX = b.getPositionX() + b.getWidth() / 2;
-        int centerBY = b.getPositionY() + b.getHeight() / 2;
-
-        int maxDistanceX = a.getWidth() / 2 + b.getWidth() / 2;
-        int maxDistanceY = a.getHeight() / 2 + b.getHeight() / 2;
-
-        int distanceX = Math.abs(centerAX - centerBX);
-        int distanceY = Math.abs(centerAY - centerBY);
-
-        return distanceX < maxDistanceX && distanceY < maxDistanceY;
-    }
-
-    /**
-     * Checks if the stage was cleared.
-     */
-    public final boolean isStageCleared() {
-        return this.stageCleared;
-    }
-
-    /**
-     * Returns a GameState object representing the status of the game.
-     */
-    public final GameState getGameState() {
-        return new GameState(this.level, this.score, this.lives,
-                this.bulletsShot, this.shipsDestroyed);
-    }
-
-    /**
-     * Plays the countdown sound once each time the countdown number changes.
-     */
-    private void playCountdownSound(final int countdown) {
-        if (countdown == this.lastCountdown) {
-            return;
-        }
-        this.lastCountdown = countdown;
-        if (countdown == 0) {
-            AudioManager.playSFX("audio/sfx/countdown_go.wav");
-        } else if (countdown <= 3) {
-            AudioManager.playSFX("audio/sfx/countdown_beep.wav");
-        }
-    }
-
-    private void recordEnemyDefeat(final EnemyShip enemy) {
-        if (this.runSession == null) {
-            return;
-        }
-        String id = this.defeatIds.get(enemy);
-        if (id == null) {
-            id = UUID.randomUUID().toString();
-            this.defeatIds.put(enemy, id);
-        }
-        this.recordsEvents.publish(new EnemyDefeatedEvent(this.runSession.getRunId(), id));
-    }
-
-    public GameplayEventPublisher getGameplayEvents() {
-        return this.recordsEvents;
-    }
-
-    public String getActiveRunId() {
-        return this.runSession == null ? null : this.runSession.getRunId();
-    }
-
-    /** Keep the extra movement inside the existing playfield borders. */
-    private void clampShipPosition() {
-        int maximumX = this.width - this.ship.getWidth() - 1;
-        this.ship.setPositionX(
-                Math.max(1, Math.min(maximumX, this.ship.getPositionX()))
-        );
-    }
-
-    private void tryDropChameleonHull(final EnemyShip enemy) {
-        if (!this.chameleonDroppedThisLevel
-                && this.level >= ChameleonHull.REQUIRED_LEVEL
-                && !this.levelFinished
-                && this.lives > 0
-                && this.itemDropRandom.nextDouble() < ChameleonHull.DROP_CHANCE) {
-
-            this.itemManager.spawnItem(
-                    new ChameleonHull(
-                            enemy.getPositionX(),
-                            enemy.getPositionY()
-                    )
-            );
-            this.chameleonDroppedThisLevel = true;
-        }
-    }
-
-    /** Vertical keys are enabled only during the star transformation. */
-    private void updateBallMovement() {
-        if (!this.ship.isChameleonHullActive() || this.ship.isDestroyed()) {
-            return;
-        }
-
-        boolean up = inputManager.isKeyDown(KeyEvent.VK_UP)
-                || inputManager.isKeyDown(KeyEvent.VK_W);
-        boolean down = inputManager.isKeyDown(KeyEvent.VK_DOWN)
-                || inputManager.isKeyDown(KeyEvent.VK_S);
-
-        if (up && !down) {
-            this.ship.moveUp();
-        }
-        if (down && !up) {
-            this.ship.moveDown();
-        }
-
-        clampBallPositionY();
-    }
-
-    private void clampBallPositionY() {
-        if (this.ship.isChameleonHullActive()) {
-            int minimumY = SEPARATION_LINE_HEIGHT + 1;
-            int maximumY = this.height - this.ship.getHeight() - 1;
-
-            this.ship.setPositionY(
-                    Math.max(
-                            minimumY,
-                            Math.min(maximumY, this.ship.getPositionY())
-                    )
-            );
-        }
-    }
-
-    /** Contact kills use the existing score, destruction and drop systems. */
-    private void manageBallContact() {
-        if (!this.inputDelay.checkFinished()
-                || this.levelFinished
-                || this.ship.isDestroyed()
-                || !this.ship.isChameleonHullActive()) {
-            return;
-        }
-
-        for (EnemyShip enemy : this.enemyShipFormation) {
-            if (!enemy.isDestroyed() && checkCollision(this.ship, enemy)) {
-                this.score += enemy.getPointValue();
-                this.shipsDestroyed++;
-                recordEnemyDefeat(enemy);
-
-                this.enemyShipFormation.destroy(enemy);
-                this.particleSystem.spawnEnemyExplosion(
-                        enemy.getPositionX() + enemy.getWidth() / 2,
-                        enemy.getPositionY() + enemy.getHeight() / 2);
-                tryDropChameleonHull(enemy);
-            }
-        }
-
-        if (this.enemyShipSpecial != null
-                && !this.enemyShipSpecial.isDestroyed()
-                && checkCollision(this.ship, this.enemyShipSpecial)) {
-            this.score += this.enemyShipSpecial.getPointValue();
-            this.shipsDestroyed++;
-            recordEnemyDefeat(this.enemyShipSpecial);
-
-            this.enemyShipSpecial.destroy();
-            this.enemyShipSpecialExplosionCooldown.reset();
-
-            tryDropChameleonHull(this.enemyShipSpecial);
-        }
+        backBufferGraphics.setColor(Color.GRAY);
+        drawCenteredRegularString(screen, instructionsString, screen.getHeight() - 60);
     }
 }

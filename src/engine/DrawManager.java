@@ -74,8 +74,8 @@ public final class DrawManager {
      * @return Baseline for the game-over title.
      */
     private int getAchievementResultsTitleY(final Screen screen,
-            final boolean isNewRecord, final int failedStage,
-            final int achievementCount) {
+                                            final boolean isNewRecord, final int failedStage,
+                                            final int achievementCount) {
         int spacing = fontRegularMetrics.getHeight();
         int lastLineOffset = 0;
 
@@ -137,12 +137,23 @@ public final class DrawManager {
     private static final String[] SETTINGS_MENU_OPTIONS = { "Audio", "Controls", "Gameplay", "Back" };
     /** Options of the gameplay settings menu, in order. */
     private static final String[] GAMEPLAY_SETTINGS_OPTIONS = { "Easy", "Normal", "Hard" };
+    /** Labels of the main menu, in order. */
+    private static final String[] MAIN_MENU_LABELS = {
+            "Play", "Shop", "Hangar", "High scores",
+            "Records & Achievements", "Settings", "Exit"
+    };
+    /** Return codes of the main menu options, in the order of the labels. */
+    private static final int[] MAIN_MENU_CODES = { 2, 10, 11, 3, 9, 4, 0 };
     /** Width of the column holding the audio settings. */
     private static final int AUDIO_COLUMN_WIDTH = 200;
     /** Space between an audio option name and its volume bar. */
     private static final int AUDIO_BAR_GAP = 6;
     /** Height of the audio volume bars. */
     private static final int AUDIO_BAR_HEIGHT = 8;
+    /** Top of the HUD icons. */
+    private static final int HUD_ICON_Y = 12;
+    /** Baseline of the HUD texts. */
+    private static final int HUD_TEXT_Y = 25;
 
     /** Sprite types mapped to their images. */
     private static Map<SpriteType, boolean[][]> spriteMap;
@@ -262,6 +273,90 @@ public final class DrawManager {
         frame = currentFrame;
     }
 
+    // =====================================================================
+    // Shared helpers (titles, hints, option lists, HUD style)
+    // =====================================================================
+
+    /**
+     * Draws a green centered title in the big font.
+     *
+     * @param screen
+     *               Screen to draw on.
+     * @param title
+     *               Title text.
+     * @param y
+     *               Baseline of the title.
+     */
+    private void drawMenuTitle(final Screen screen, final String title,
+                               final int y) {
+        backBufferGraphics.setColor(Color.GREEN);
+        drawCenteredBigString(screen, title, y);
+    }
+
+    /**
+     * Draws a gray centered hint in the regular font.
+     *
+     * @param screen
+     *               Screen to draw on.
+     * @param text
+     *               Hint text.
+     * @param y
+     *               Baseline of the hint.
+     */
+    private void drawHint(final Screen screen, final String text, final int y) {
+        backBufferGraphics.setColor(Color.GRAY);
+        drawCenteredRegularString(screen, text, y);
+    }
+
+    /**
+     * Draws one centered menu label, green when selected and white otherwise.
+     *
+     * @param screen
+     *                 Screen to draw on.
+     * @param label
+     *                 Label text.
+     * @param y
+     *                 Baseline of the label.
+     * @param selected
+     *                 Whether the option is selected.
+     */
+    private void drawOptionLabel(final Screen screen, final String label,
+                                 final int y, final boolean selected) {
+        backBufferGraphics.setColor(selected ? Color.GREEN : Color.WHITE);
+        drawCenteredRegularString(screen, label, y);
+    }
+
+    /**
+     * Draws a vertical list of centered options, highlighting the selected one.
+     *
+     * @param screen
+     *                 Screen to draw on.
+     * @param labels
+     *                 Option texts, drawn one under the other.
+     * @param selected
+     *                 Index of the selected option.
+     * @param firstY
+     *                 Baseline of the first option.
+     * @param spacing
+     *                 Vertical space between two option baselines.
+     */
+    private void drawOptionList(final Screen screen, final String[] labels,
+                                final int selected, final int firstY, final int spacing) {
+        for (int i = 0; i < labels.length; i++)
+            drawOptionLabel(screen, labels[i], firstY + i * spacing,
+                    i == selected);
+    }
+
+    /** Sets the regular font and white color used by the top HUD texts. */
+    private void setHudTextStyle() {
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.WHITE);
+    }
+
+    // =====================================================================
+    // Entities
+    // =====================================================================
+
     /**
      * Draws an entity, using the apropiate image.
      *
@@ -273,12 +368,35 @@ public final class DrawManager {
      *                  Coordinates for the upper side of the image.
      */
     public void drawEntity(final Entity entity, final int positionX,
-            final int positionY) {
+                           final int positionY) {
         if (entity instanceof AnnihilatorItem) {
             drawFallingLaser(entity, positionX, positionY);
             return;
         }
 
+        if (entity instanceof Bullet) {
+            if (entity.getSpriteType() == SpriteType.Bullet) {
+                drawPixels(ShipSprites.playerBullet(), positionX, positionY);
+                return;
+            }
+            if (entity.getSpriteType() == SpriteType.EnemyBullet) {
+                drawPixels(ShipSprites.enemyBullet(), positionX, positionY);
+                return;
+            }
+        }
+
+        backBufferGraphics.setColor(entity.getColor());
+        drawSprite(selectEntitySprite(entity), positionX, positionY);
+    }
+
+    /**
+     * Chooses the sprite used to draw an entity.
+     *
+     * @param entity
+     *               Entity to be drawn.
+     * @return Sprite pixels indexed [x][y].
+     */
+    private boolean[][] selectEntitySprite(final Entity entity) {
         boolean[][] image = spriteMap.get(entity.getSpriteType());
 
         if (entity instanceof ChameleonHull) {
@@ -290,29 +408,12 @@ public final class DrawManager {
             image = ShipSprites.forType(((Ship) entity).getShipType());
         }
 
-        if (entity instanceof Bullet
-                && entity.getSpriteType() == SpriteType.Bullet) {
-            drawPixels(ShipSprites.playerBullet(), positionX, positionY);
-            return;
-        }
-
-        if (entity instanceof Bullet
-                && entity.getSpriteType() == SpriteType.EnemyBullet) {
-            drawPixels(ShipSprites.enemyBullet(), positionX, positionY);
-            return;
-        }
-
         if (entity instanceof Ship
                 && ((Ship) entity).isChameleonHullActive()) {
             image = ChameleonHull.getBallSprite();
         }
 
-        backBufferGraphics.setColor(entity.getColor());
-        for (int i = 0; i < image.length; i++)
-            for (int j = 0; j < image[i].length; j++)
-                if (image[i][j])
-                    backBufferGraphics.drawRect(positionX + i * 2, positionY
-                            + j * 2, 1, 1);
+        return image;
     }
 
     /**
@@ -326,7 +427,7 @@ public final class DrawManager {
      *                  Coordinates for the upper side of the image.
      */
     private void drawPixels(final Color[][] pixels, final int positionX,
-            final int positionY) {
+                            final int positionY) {
         for (int i = 0; i < pixels.length; i++)
             for (int j = 0; j < pixels[i].length; j++)
                 if (pixels[i][j] != null) {
@@ -368,6 +469,10 @@ public final class DrawManager {
             backBufferGraphics.drawLine(j, 0, j, screen.getHeight() - 1);
     }
 
+    // =====================================================================
+    // HUD
+    // =====================================================================
+
     /**
      * Draws current score on screen.
      *
@@ -377,13 +482,13 @@ public final class DrawManager {
      *               Current score.
      */
     public void drawScore(final Screen screen, final int score) {
-        backBufferGraphics.setFont(fontRegular);
-        backBufferGraphics.setColor(Color.WHITE);
+        setHudTextStyle();
         String scoreString = String.format("%04d", score);
 
         int scoreX = screen.getWidth() - 60;
-        drawIcon(Icon.SCORE, scoreX - Icon.SCORE.getWidth() * 2 - 6, 12, 2);
-        backBufferGraphics.drawString(scoreString, scoreX, 25);
+        drawIcon(Icon.SCORE, scoreX - Icon.SCORE.getWidth() * 2 - 6,
+                HUD_ICON_Y, 2);
+        backBufferGraphics.drawString(scoreString, scoreX, HUD_TEXT_Y);
     }
 
     /** K, M, B, T, Q suffixes for shortened credits. */
@@ -394,14 +499,14 @@ public final class DrawManager {
      * Up to 4 digits fit between the level label and the score.
      */
     public void drawCredits(final Screen screen, final long credits) {
-        backBufferGraphics.setFont(fontRegular);
-        backBufferGraphics.setColor(Color.WHITE);
+        setHudTextStyle();
         String text = shortenCredits(credits);
         // Ends 8px left of the score icon drawn by drawScore().
         int textX = screen.getWidth() - 60 - Icon.SCORE.getWidth() * 2 - 14
                 - backBufferGraphics.getFontMetrics().stringWidth(text);
-        drawIcon(Icon.COIN, textX - 4 - Icon.COIN.getWidth() * 2, 12, 2);
-        backBufferGraphics.drawString(text, textX, 25);
+        drawIcon(Icon.COIN, textX - 4 - Icon.COIN.getWidth() * 2,
+                HUD_ICON_Y, 2);
+        backBufferGraphics.drawString(text, textX, HUD_TEXT_Y);
     }
 
     /** 5+ digits become 12.3K or 123K, rounded down so it never shows more. */
@@ -442,11 +547,123 @@ public final class DrawManager {
      *                 Lives the player started with.
      */
     public void drawLives(final Screen screen, final int lives,
-            final int maxLives) {
+                          final int maxLives) {
         for (int i = 0; i < Math.max(lives, maxLives); i++)
             drawIcon(i < lives ? Icon.LIFE : Icon.LIFE_LOST,
-                    20 + 22 * i, 12, 2);
+                    20 + 22 * i, HUD_ICON_Y, 2);
     }
+
+    /**
+     * Draws current level progress on screen.
+     *
+     * @param screen
+     *                    Screen to draw on.
+     * @param level
+     *                    Current level.
+     * @param totalLevels
+     *                    Total number of levels.
+     */
+    public void drawLevel(final Screen screen, final int level,
+                          final int totalLevels) {
+        setHudTextStyle();
+
+        String levelString = "LEVEL " + level + "/" + totalLevels;
+        int textWidth = backBufferGraphics.getFontMetrics().stringWidth(levelString);
+        int levelX = (screen.getWidth() - textWidth) / 2;
+
+        backBufferGraphics.drawString(levelString, levelX, HUD_TEXT_Y);
+    }
+
+    /**
+     * Draws a thick line from side to side of the screen.
+     *
+     * @param screen
+     *                  Screen to draw on.
+     * @param positionY
+     *                  Y coordinate of the line.
+     */
+    public void drawHorizontalLine(final Screen screen, final int positionY) {
+        backBufferGraphics.setColor(Color.GREEN);
+        backBufferGraphics.drawLine(0, positionY, screen.getWidth(), positionY);
+        backBufferGraphics.drawLine(0, positionY + 1, screen.getWidth(),
+                positionY + 1);
+    }
+
+    /**
+     * Draws the Orbital Annihilator recharge gauge under the score.
+     *
+     * @param screen
+     *                 Screen to draw on.
+     * @param progress
+     *                 Recharge progress between 0 and 1.
+     */
+    public void drawAnnihilatorGauge(final Screen screen, final float progress) {
+        int barWidth = 80;
+        int barX = screen.getWidth() - barWidth - 20;
+        int barY = 29;
+
+        backBufferGraphics.setColor(Color.DARK_GRAY);
+        backBufferGraphics.fillRect(barX, barY, barWidth, 6);
+
+        backBufferGraphics.setColor(progress >= 1f ? Color.GREEN : Color.RED);
+        backBufferGraphics.fillRect(barX, barY, (int) (barWidth * progress), 6);
+    }
+
+    /**
+     * Draws the number of grenades left, when the ship has some.
+     *
+     * @param screen Screen to draw on.
+     * @param grenades Number of grenades left.
+     */
+    public void drawGrenadeCount(final Screen screen, final int grenades) {
+        if (grenades <= 0) {
+            return;
+        }
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.ORANGE);
+        backBufferGraphics.drawString("GRENADE [G] x" + grenades, 10, 55);
+    }
+
+    /**
+     * Draws the names of the active buffs, top right, under the separator.
+     *
+     * @param screen Screen to draw on.
+     * @param lines Buff names to show.
+     */
+    public void drawBuffs(final Screen screen, final List<String> lines) {
+        backBufferGraphics.setFont(fontRegular);
+        backBufferGraphics.setColor(Color.CYAN);
+        int y = 62;
+        for (String line : lines) {
+            int textWidth = backBufferGraphics.getFontMetrics().stringWidth(line);
+            backBufferGraphics.drawString(line,
+                    screen.getWidth() - textWidth - 10, y);
+            y += 20;
+        }
+    }
+
+    /**
+     * Draws a blinking message in the top bar when the Orbital Annihilator
+     * is ready to be used.
+     *
+     * @param screen
+     *               Screen to draw on.
+     */
+    public void drawAnnihilatorReady(final Screen screen) {
+        boolean blink = (System.currentTimeMillis() / 300) % 2 == 0;
+        backBufferGraphics.setColor(blink ? Color.RED : Color.WHITE);
+        drawCenteredRegularString(screen, "HOLD SPACE = LASER", 78);
+    }
+
+    /** Draws earned points without changing the existing score HUD. */
+    public void drawFloatingScores(final FloatingScoreHud hud, final Screen screen) {
+        hud.draw((java.awt.Graphics2D) backBufferGraphics,
+                screen.getWidth(), screen.getHeight());
+    }
+
+    // =====================================================================
+    // Icons
+    // =====================================================================
 
     /**
      * Draws a UI icon in its own colors.
@@ -461,7 +678,7 @@ public final class DrawManager {
      *                  Size in screen pixels of each icon pixel.
      */
     public void drawIcon(final Icon icon, final int positionX,
-            final int positionY, final int scale) {
+                         final int positionY, final int scale) {
         drawIconPixels(icon, positionX, positionY, scale, null, false);
     }
 
@@ -478,7 +695,7 @@ public final class DrawManager {
      *                  Size in screen pixels of each icon pixel.
      */
     public void drawDimmedIcon(final Icon icon, final int positionX,
-            final int positionY, final int scale) {
+                               final int positionY, final int scale) {
         drawIconPixels(icon, positionX, positionY, scale, null, true);
     }
 
@@ -497,13 +714,13 @@ public final class DrawManager {
      *                  Color of the icon.
      */
     public void drawIcon(final Icon icon, final int positionX,
-            final int positionY, final int scale, final Color color) {
+                         final int positionY, final int scale, final Color color) {
         drawIconPixels(icon, positionX, positionY, scale, color, false);
     }
 
     private void drawIconPixels(final Icon icon, final int positionX,
-            final int positionY, final int scale, final Color override,
-            final boolean dimmed) {
+                                final int positionY, final int scale, final Color override,
+                                final boolean dimmed) {
         Color previous = backBufferGraphics.getColor();
         for (int i = 0; i < icon.getWidth(); i++)
             for (int j = 0; j < icon.getHeight(); j++) {
@@ -552,7 +769,7 @@ public final class DrawManager {
      *                 Whether the option is selected.
      */
     private void drawMenuIcon(final Screen screen, final Icon icon,
-            final String label, final int labelY, final boolean selected) {
+                              final String label, final int labelY, final boolean selected) {
         int iconX = screen.getWidth() / 2
                 - fontRegularMetrics.stringWidth(label) / 2
                 - icon.getWidth() * 2 - 8;
@@ -577,7 +794,7 @@ public final class DrawManager {
      *                  Size in screen pixels of each grid pixel.
      */
     private void drawColorGrid(final Color[][] pixels, final int positionX,
-            final int positionY, final int scale) {
+                               final int positionY, final int scale) {
         Color previous = backBufferGraphics.getColor();
         for (int i = 0; i < pixels.length; i++)
             for (int j = 0; j < pixels[i].length; j++)
@@ -589,93 +806,99 @@ public final class DrawManager {
         backBufferGraphics.setColor(previous);
     }
 
-    /**
-     * Draws current level progress on screen.
-     *
-     * @param screen
-     *                    Screen to draw on.
-     * @param level
-     *                    Current level.
-     * @param totalLevels
-     *                    Total number of levels.
-     */
-    public void drawLevel(final Screen screen, final int level,
-            final int totalLevels) {
-        backBufferGraphics.setFont(fontRegular);
-        backBufferGraphics.setColor(Color.WHITE);
-
-        String levelString = "LEVEL " + level + "/" + totalLevels;
-        int textWidth = backBufferGraphics.getFontMetrics().stringWidth(levelString);
-        int levelX = (screen.getWidth() - textWidth) / 2;
-
-        backBufferGraphics.drawString(levelString, levelX, 25);
-    }
-
-    /**
-     * Draws a thick line from side to side of the screen.
-     *
-     * @param screen
-     *                  Screen to draw on.
-     * @param positionY
-     *                  Y coordinate of the line.
-     */
-    public void drawHorizontalLine(final Screen screen, final int positionY) {
-        backBufferGraphics.setColor(Color.GREEN);
-        backBufferGraphics.drawLine(0, positionY, screen.getWidth(), positionY);
-        backBufferGraphics.drawLine(0, positionY + 1, screen.getWidth(),
-                positionY + 1);
-    }
+    // =====================================================================
+    // Orbital Annihilator
+    // =====================================================================
 
     /**
      * Draws the Orbital Annihilator: a growing energy charge on the ship's
      * nose while charging, then a full vertical beam going up from the ship.
      */
     public void drawOrbitalAnnihilator(final Ship ship, final int beamWidth,
-            final int topY, final boolean firing, final float chargeProgress) {
+                                       final int topY, final boolean firing, final float chargeProgress) {
         int centerX = ship.getPositionX() + ship.getWidth() / 2;
         int startY = ship.getPositionY();
+
+        if (firing)
+            drawAnnihilatorBeam(centerX, beamWidth, topY, startY);
+        else
+            drawAnnihilatorCharge(centerX, beamWidth, topY, startY,
+                    chargeProgress);
+    }
+
+    /** Draws the full beam: halo, red body and white core. */
+    private void drawAnnihilatorBeam(final int centerX, final int beamWidth,
+                                     final int topY, final int startY) {
         int beamX = centerX - beamWidth / 2;
 
-        if (firing) {
-            backBufferGraphics.setColor(new Color(255, 0, 0, 120));
-            backBufferGraphics.fillRect(beamX - 4, topY, beamWidth + 8, startY - topY);
+        backBufferGraphics.setColor(new Color(255, 0, 0, 120));
+        backBufferGraphics.fillRect(beamX - 4, topY, beamWidth + 8, startY - topY);
 
-            backBufferGraphics.setColor(Color.RED);
-            backBufferGraphics.fillRect(beamX, topY, beamWidth, startY - topY);
+        backBufferGraphics.setColor(Color.RED);
+        backBufferGraphics.fillRect(beamX, topY, beamWidth, startY - topY);
 
-            backBufferGraphics.setColor(Color.WHITE);
-            backBufferGraphics.fillRect(centerX - beamWidth / 4, topY, beamWidth / 2, startY - topY);
-        } else {
-            backBufferGraphics.setColor(new Color(255, 0, 0, 90));
-            backBufferGraphics.fillRect(centerX - 1, topY, 2, startY - topY);
+        backBufferGraphics.setColor(Color.WHITE);
+        backBufferGraphics.fillRect(centerX - beamWidth / 4, topY, beamWidth / 2, startY - topY);
+    }
 
-            int radius = 2 + (int) (chargeProgress * beamWidth / 2);
-            boolean flicker = ((int) (chargeProgress * 20)) % 2 == 0;
+    /** Draws the aiming line and the flickering energy charge on the nose. */
+    private void drawAnnihilatorCharge(final int centerX, final int beamWidth,
+                                       final int topY, final int startY, final float chargeProgress) {
+        backBufferGraphics.setColor(new Color(255, 0, 0, 90));
+        backBufferGraphics.fillRect(centerX - 1, topY, 2, startY - topY);
 
-            backBufferGraphics.setColor(flicker ? Color.WHITE : Color.RED);
-            backBufferGraphics.fillOval(centerX - radius, startY - radius, radius * 2, radius * 2);
-        }
+        int radius = 2 + (int) (chargeProgress * beamWidth / 2);
+        boolean flicker = ((int) (chargeProgress * 20)) % 2 == 0;
+
+        backBufferGraphics.setColor(flicker ? Color.WHITE : Color.RED);
+        backBufferGraphics.fillOval(centerX - radius, startY - radius, radius * 2, radius * 2);
     }
 
     /**
-     * Draws the Orbital Annihilator recharge gauge under the score.
+     * Draws the Orbital Annihilator item as a short laser bolt that falls:
+     * the tail fades out at the top, and a bright pointed head blinks at the
+     * front (bottom).
      *
-     * @param screen
-     *                 Screen to draw on.
-     * @param progress
-     *                 Recharge progress between 0 and 1.
+     * @param entity
+     *                  Item to be drawn.
+     * @param positionX
+     *                  Coordinates for the left side of the item.
+     * @param positionY
+     *                  Coordinates for the upper side of the item.
      */
-    public void drawAnnihilatorGauge(final Screen screen, final float progress) {
-        int barWidth = 80;
-        int barX = screen.getWidth() - barWidth - 20;
-        int barY = 29;
+    private void drawFallingLaser(final Entity entity, final int positionX,
+                                  final int positionY) {
+        int w = entity.getWidth();
+        int h = entity.getHeight();
+        boolean blink = (System.currentTimeMillis() / 150) % 2 == 0;
 
-        backBufferGraphics.setColor(Color.DARK_GRAY);
-        backBufferGraphics.fillRect(barX, barY, barWidth, 6);
+        // Body: red beam with a white core, more opaque towards the head.
+        int slices = h / 2;
+        for (int i = 0; i < slices; i++) {
+            int y = positionY + i * 2;
+            int alpha = 60 + (int) (195.0 * i / slices);
 
-        backBufferGraphics.setColor(progress >= 1f ? Color.GREEN : Color.RED);
-        backBufferGraphics.fillRect(barX, barY, (int) (barWidth * progress), 6);
+            backBufferGraphics.setColor(new Color(255, 0, 0, alpha / 3));
+            backBufferGraphics.fillRect(positionX, y, w, 2);
+
+            backBufferGraphics.setColor(new Color(255, 0, 0, alpha));
+            backBufferGraphics.fillRect(positionX + 3, y, w - 6, 2);
+
+            backBufferGraphics.setColor(new Color(255, 255, 255, alpha));
+            backBufferGraphics.fillRect(positionX + w / 2 - 1, y, 2, 2);
+        }
+
+        // Head: bright triangle pointing down, blinking.
+        int headTop = positionY + h - 8;
+        int[] xs = { positionX + 1, positionX + w - 1, positionX + w / 2 };
+        int[] ys = { headTop, headTop, positionY + h };
+        backBufferGraphics.setColor(blink ? Color.WHITE : Color.YELLOW);
+        backBufferGraphics.fillPolygon(xs, ys, 3);
     }
+
+    // =====================================================================
+    // Title, results and game over
+    // =====================================================================
 
     /**
      * Draws game title.
@@ -691,8 +914,7 @@ public final class DrawManager {
         drawCenteredRegularString(screen, instructionsString,
                 screen.getHeight() / 2);
 
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, titleString, screen.getHeight() / 3);
+        drawMenuTitle(screen, titleString, screen.getHeight() / 3);
 
         long time = System.currentTimeMillis();
         int scale = 4;
@@ -703,7 +925,7 @@ public final class DrawManager {
                 + (int) Math.round(Math.sin(time / 400.0) * 3);
         drawIcon(Icon.TITLE_SHIP, shipX, shipY, scale);
         drawIcon((time / 90) % 2 == 0 ? Icon.TITLE_FLAME_LONG
-                : Icon.TITLE_FLAME_SHORT, shipX,
+                        : Icon.TITLE_FLAME_SHORT, shipX,
                 shipY + Icon.TITLE_SHIP.getHeight() * scale, scale);
     }
 
@@ -724,13 +946,14 @@ public final class DrawManager {
      *                       If the score is a new high score.
      */
     public void drawResults(final Screen screen, final int score,
-            final int livesRemaining, final int shipsDestroyed,
-            final float accuracy, final boolean isNewRecord) {
-        String scoreString = String.format("score %04d", score);
-        String livesRemainingString = "lives remaining " + livesRemaining;
-        String shipsDestroyedString = "enemies destroyed " + shipsDestroyed;
-        String accuracyString = String
-                .format("accuracy %.2f%%", accuracy * 100);
+                            final int livesRemaining, final int shipsDestroyed,
+                            final float accuracy, final boolean isNewRecord) {
+        String[] lines = {
+                String.format("score %04d", score),
+                "lives remaining " + livesRemaining,
+                "enemies destroyed " + shipsDestroyed,
+                String.format("accuracy %.2f%%", accuracy * 100)
+        };
 
         int resultsY;
 
@@ -743,22 +966,9 @@ public final class DrawManager {
 
         backBufferGraphics.setColor(Color.WHITE);
 
-        drawCenteredRegularString(screen, scoreString, resultsY);
-
-        drawCenteredRegularString(
-                screen,
-                livesRemainingString,
-                resultsY + fontRegularMetrics.getHeight() * 2);
-
-        drawCenteredRegularString(
-                screen,
-                shipsDestroyedString,
-                resultsY + fontRegularMetrics.getHeight() * 4);
-
-        drawCenteredRegularString(
-                screen,
-                accuracyString,
-                resultsY + fontRegularMetrics.getHeight() * 6);
+        for (int i = 0; i < lines.length; i++)
+            drawCenteredRegularString(screen, lines[i],
+                    resultsY + fontRegularMetrics.getHeight() * 2 * i);
     }
 
     /**
@@ -774,7 +984,7 @@ public final class DrawManager {
      *                     If the game was cleared successfully.
      */
     public void drawGameOver(final Screen screen, final boolean acceptsInput,
-            final boolean isNewRecord, final boolean gameCleared) {
+                             final boolean isNewRecord, final boolean gameCleared) {
         String gameOverString = gameCleared ? "Game Clear" : "Game Over";
         String continueOrExitString = "Press Space to play again, Escape to exit";
 
@@ -786,13 +996,9 @@ public final class DrawManager {
         else
             gameOverY = getNormalGameOverTitleY(screen);
 
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, gameOverString, gameOverY);
+        drawMenuTitle(screen, gameOverString, gameOverY);
 
-        if (acceptsInput)
-            backBufferGraphics.setColor(Color.GREEN);
-        else
-            backBufferGraphics.setColor(Color.GRAY);
+        backBufferGraphics.setColor(acceptsInput ? Color.GREEN : Color.GRAY);
         drawCenteredRegularString(screen, continueOrExitString,
                 screen.getHeight() / 2 + fontRegularMetrics.getHeight() * 10);
     }
@@ -808,7 +1014,7 @@ public final class DrawManager {
      *                    If the score is a new high score (changes the layout).
      */
     public void drawStageFailed(final Screen screen, final int stage,
-            final boolean isNewRecord) {
+                                final boolean isNewRecord) {
         int stageFailedY;
 
         if (isNewRecord)
@@ -828,7 +1034,7 @@ public final class DrawManager {
 
     /** Draws the game mode as one more row of the results list. */
     public void drawModeLabel(final Screen screen, final String modeLabel,
-            final boolean isNewRecord) {
+                              final boolean isNewRecord) {
         int height = isNewRecord ? 4 : 2;
         backBufferGraphics.setColor(Color.WHITE);
         drawCenteredRegularString(screen, modeLabel, screen.getHeight()
@@ -842,15 +1048,8 @@ public final class DrawManager {
      *               Screen to draw on.
      */
     public void drawHighScoreMenu(final Screen screen) {
-        String highScoreString = "High Scores";
-        String instructionsString = "Press Space to return";
-
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, highScoreString, screen.getHeight() / 8);
-
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, instructionsString,
-                screen.getHeight() / 5);
+        drawMenuTitle(screen, "High Scores", screen.getHeight() / 8);
+        drawHint(screen, "Press Space to return", screen.getHeight() / 5);
     }
 
     /**
@@ -862,7 +1061,7 @@ public final class DrawManager {
      *                   List of high scores.
      */
     public void drawHighScores(final Screen screen,
-            final List<Score> highScores) {
+                               final List<Score> highScores) {
         backBufferGraphics.setColor(Color.WHITE);
         int i = 0;
         String scoreString = "";
@@ -874,8 +1073,8 @@ public final class DrawManager {
                     + fontRegularMetrics.getHeight() * (i + 1) * 2;
             drawCenteredRegularString(screen, scoreString, rowY);
             drawColorGrid(RankBadge.forRank(i + 1), screen.getWidth() / 2
-                    - fontRegularMetrics.stringWidth(scoreString) / 2
-                    - RankBadge.WIDTH * 2 - 12,
+                            - fontRegularMetrics.stringWidth(scoreString) / 2
+                            - RankBadge.WIDTH * 2 - 12,
                     rowY - 5 - RankBadge.HEIGHT - 4, 2);
             i++;
         }
@@ -892,7 +1091,7 @@ public final class DrawManager {
      *               Height of the drawing.
      */
     public void drawCenteredRegularString(final Screen screen,
-            final String string, final int height) {
+                                          final String string, final int height) {
         backBufferGraphics.setFont(fontRegular);
         backBufferGraphics.drawString(string, screen.getWidth() / 2
                 - fontRegularMetrics.stringWidth(string) / 2, height);
@@ -909,7 +1108,7 @@ public final class DrawManager {
      *               Height of the drawing.
      */
     public void drawCenteredBigString(final Screen screen, final String string,
-            final int height) {
+                                      final int height) {
         backBufferGraphics.setFont(fontBig);
         backBufferGraphics.drawString(string, screen.getWidth() / 2
                 - fontBigMetrics.stringWidth(string) / 2, height);
@@ -928,7 +1127,7 @@ public final class DrawManager {
      *                  Checks if a bonus life is received.
      */
     public void drawCountDown(final Screen screen, final int level,
-            final int number, final boolean bonusLife) {
+                              final int number, final boolean bonusLife) {
         String title = "Level " + level;
         if (bonusLife)
             title += " - Bonus life!";
@@ -947,7 +1146,7 @@ public final class DrawManager {
      *               Countdown number.
      */
     public void drawCountDown(final Screen screen, final String title,
-            final int number) {
+                              final int number) {
         int rectWidth = screen.getWidth();
         int rectHeight = screen.getHeight() / 6;
 
@@ -955,33 +1154,32 @@ public final class DrawManager {
         backBufferGraphics.fillRect(0,
                 screen.getHeight() / 2 - rectHeight / 2,
                 rectWidth, rectHeight);
-        backBufferGraphics.setColor(Color.GREEN);
 
+        String text;
         if (number >= 4)
-            drawCenteredBigString(screen, title,
-                    screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+            text = title;
         else if (number != 0)
-            drawCenteredBigString(screen, Integer.toString(number),
-                    screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+            text = Integer.toString(number);
         else
-            drawCenteredBigString(screen, "GO!",
-                    screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
+            text = "GO!";
+
+        drawMenuTitle(screen, text,
+                screen.getHeight() / 2 + fontBigMetrics.getHeight() / 3);
     }
+
+    // =====================================================================
+    // Shop
+    // =====================================================================
 
     /** Draws the shop cards and purchase/save feedback. */
     public void drawShop(final Screen screen, final List<ShopProduct> upgrades,
-            final List<ShopProduct> unlocks, final PlayerAssetsState assets, final int section,
-            final int upgradeIndex, final int unlockIndex, final int actionIndex,
-            final String feedback, final boolean purchaseSucceeded, final SaveStatus saveStatus) {
+                         final List<ShopProduct> unlocks, final PlayerAssetsState assets, final int section,
+                         final int upgradeIndex, final int unlockIndex, final int actionIndex,
+                         final String feedback, final boolean purchaseSucceeded, final SaveStatus saveStatus) {
         int width = screen.getWidth();
         int height = screen.getHeight();
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Shop", 34);
-        backBufferGraphics.setColor(Color.WHITE);
-        String credits = "Credits: " + assets.getBalance();
-        drawCenteredRegularString(screen, credits, 61);
-        drawIcon(Icon.COIN, width / 2 - fontRegularMetrics.stringWidth(credits) / 2
-                - Icon.COIN.getWidth() * 2 - 6, 47, 2);
+
+        drawShopHeader(screen, assets);
 
         int cardSize = Math.max(76, Math.min(120, Math.min((width - 80) / 3, (height - 248) / 2)));
         drawShopShelf(screen, upgrades, assets, "Upgrades", "No upgrades available",
@@ -989,13 +1187,39 @@ public final class DrawManager {
         drawShopShelf(screen, unlocks, assets, "Unlocks", "No unlocks available",
                 132 + cardSize, cardSize, unlockIndex, section == 1);
 
-        int actionsY = height - 96;
+        drawShopActions(screen, section, actionIndex, saveStatus, height - 96);
+        drawShopMessages(screen, feedback, purchaseSucceeded, saveStatus);
+    }
+
+    /** Draws the shop title and the credits balance with its coin icon. */
+    private void drawShopHeader(final Screen screen,
+                                final PlayerAssetsState assets) {
+        drawMenuTitle(screen, "Shop", 34);
+        backBufferGraphics.setColor(Color.WHITE);
+        String credits = "Credits: " + assets.getBalance();
+        drawCenteredRegularString(screen, credits, 61);
+        drawIcon(Icon.COIN, screen.getWidth() / 2
+                - fontRegularMetrics.stringWidth(credits) / 2
+                - Icon.COIN.getWidth() * 2 - 6, 47, 2);
+    }
+
+    /** Draws the Back and Retry save buttons of the shop. */
+    private void drawShopActions(final Screen screen, final int section,
+                                 final int actionIndex, final SaveStatus saveStatus,
+                                 final int actionsY) {
+        int width = screen.getWidth();
         drawShopText("Back (Esc)", 31, actionsY, 12,
                 section == 2 && actionIndex == 0 ? Color.GREEN : Color.WHITE, 120);
         if (saveStatus == SaveStatus.FAILED) {
             drawShopText("Retry save (R)", width / 2, actionsY, 12,
                     section == 2 && actionIndex == 1 ? Color.GREEN : Color.WHITE, width / 2 - 24);
         }
+    }
+
+    /** Draws the purchase feedback, the save status and the key hints. */
+    private void drawShopMessages(final Screen screen, final String feedback,
+                                  final boolean purchaseSucceeded, final SaveStatus saveStatus) {
+        int height = screen.getHeight();
         backBufferGraphics.setColor(purchaseSucceeded ? Color.GREEN : Color.ORANGE);
         drawShopCentered(screen, feedback, height - 70);
         String saveMessage = saveStatus == SaveStatus.FAILED ? "Save failed. Progress kept this session."
@@ -1008,7 +1232,7 @@ public final class DrawManager {
     }
 
     private void drawShopShelf(Screen screen, List<ShopProduct> products, PlayerAssetsState assets,
-            String heading, String emptyText, int top, int size, int index, boolean active) {
+                               String heading, String emptyText, int top, int size, int index, boolean active) {
         int width = screen.getWidth();
         drawShopText(heading, 31, top - 12, 12, active ? Color.GREEN : Color.WHITE, width - 110);
         String count = products.isEmpty() ? "0 / 0" : (index + 1) + " / " + products.size();
@@ -1040,7 +1264,7 @@ public final class DrawManager {
     }
 
     private void drawShopCard(ShopProduct product, PlayerAssetsState assets,
-            int x, int y, int size, boolean selected) {
+                              int x, int y, int size, boolean selected) {
         backBufferGraphics.setColor(selected ? Color.GREEN : Color.DARK_GRAY);
         backBufferGraphics.drawRect(x, y, size, size);
         boolean owned = assets.getUnlockedContentIds().contains(product.getId());
@@ -1060,15 +1284,7 @@ public final class DrawManager {
 
     private void drawShopProductIcon(ShopProduct product, int centerX, int y) {
         if (product.getShipType() != null) {
-            boolean[][] sprite = ShipSprites.forType(product.getShipType());
-            backBufferGraphics.setColor(Color.WHITE);
-            for (int x = 0; x < sprite.length; x++) {
-                for (int row = 0; row < sprite[x].length; row++) {
-                    if (sprite[x][row]) {
-                        backBufferGraphics.fillRect(centerX - sprite.length + x * 2, y + 8 + row * 2, 2, 2);
-                    }
-                }
-            }
+            drawShopShipSprite(ShipSprites.forType(product.getShipType()), centerX, y);
             return;
         }
         PermanentUpgrade upgrade = PermanentUpgrade.forProduct(product.getId());
@@ -1077,11 +1293,24 @@ public final class DrawManager {
             return;
         }
         Icon icon = switch (upgrade) {
-        case HULL -> Icon.UPGRADE_HULL;
-        case ENGINE -> Icon.UPGRADE_ENGINE;
-        case RELOADER -> Icon.UPGRADE_RELOADER;
+            case HULL -> Icon.UPGRADE_HULL;
+            case ENGINE -> Icon.UPGRADE_ENGINE;
+            case RELOADER -> Icon.UPGRADE_RELOADER;
         };
         drawIcon(icon, centerX - icon.getWidth(), y, 2);
+    }
+
+    /** Draws a ship sprite as 2x2 white squares on a shop card. */
+    private void drawShopShipSprite(final boolean[][] sprite, final int centerX,
+                                    final int y) {
+        backBufferGraphics.setColor(Color.WHITE);
+        for (int x = 0; x < sprite.length; x++) {
+            for (int row = 0; row < sprite[x].length; row++) {
+                if (sprite[x][row]) {
+                    backBufferGraphics.fillRect(centerX - sprite.length + x * 2, y + 8 + row * 2, 2, 2);
+                }
+            }
+        }
     }
 
     /** Neutral placeholders until content owners supply agreed product artwork. */
@@ -1151,68 +1380,49 @@ public final class DrawManager {
         backBufferGraphics.drawString(label, x, y);
     }
 
+    // =====================================================================
+    // Settings menus
+    // =====================================================================
+
     public void drawSettingsMenu(final Screen screen, final int selectedOption) {
         String[] options = SETTINGS_MENU_OPTIONS;
         Icon[] icons = { Icon.AUDIO, Icon.CONTROLS, Icon.GAMEPLAY, Icon.BACK };
 
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Settings", screen.getHeight() / 5);
+        drawMenuTitle(screen, "Settings", screen.getHeight() / 5);
         drawIcon(Icon.SETTINGS, screen.getWidth() / 2
-                - fontBigMetrics.stringWidth("Settings") / 2
-                - Icon.SETTINGS.getWidth() * 3 - 10,
+                        - fontBigMetrics.stringWidth("Settings") / 2
+                        - Icon.SETTINGS.getWidth() * 3 - 10,
                 screen.getHeight() / 5 - 22, 3, Color.GREEN);
 
         for (int i = 0; i < options.length; i++) {
             boolean selected = i == selectedOption;
             int labelY = screen.getHeight() / 2
                     + i * fontRegularMetrics.getHeight() * 2;
-            backBufferGraphics.setColor(selected ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, options[i], labelY);
+            drawOptionLabel(screen, options[i], labelY, selected);
             drawMenuIcon(screen, icons[i], options[i], labelY, selected);
         }
 
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, "Up/Down: select  Space: confirm",
+        drawHint(screen, "Up/Down: select  Space: confirm",
                 screen.getHeight() / 8 * 7);
     }
 
     public void drawControlsSettings(final Screen screen,
-            final int selectedOption, final boolean waitingForKey) {
+                                     final int selectedOption, final boolean waitingForKey) {
         String[] labels = getControlsSettingsLabels(selectedOption,
                 waitingForKey);
 
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Controls", screen.getHeight() / 5);
-
-        for (int i = 0; i < labels.length; i++) {
-            backBufferGraphics.setColor(
-                    i == selectedOption ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, labels[i],
-                    screen.getHeight() / 2
-                            + i * fontRegularMetrics.getHeight() * 2);
-        }
-
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, "Up/Down: select  Space: change",
+        drawMenuTitle(screen, "Controls", screen.getHeight() / 5);
+        drawOptionList(screen, labels, selectedOption, screen.getHeight() / 2,
+                fontRegularMetrics.getHeight() * 2);
+        drawHint(screen, "Up/Down: select  Space: change",
                 screen.getHeight() / 8 * 7);
     }
 
     public void drawGameplaySettings(final Screen screen, final int selectedOption) {
-        String[] options = GAMEPLAY_SETTINGS_OPTIONS;
-
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Gameplay", screen.getHeight() / 5);
-
-        for (int i = 0; i < options.length; i++) {
-            backBufferGraphics.setColor(
-                    i == selectedOption ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, options[i],
-                    screen.getHeight() / 2
-                            + i * fontRegularMetrics.getHeight() * 2);
-        }
-
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, "Up/Down: select  Space: confirm",
+        drawMenuTitle(screen, "Gameplay", screen.getHeight() / 5);
+        drawOptionList(screen, GAMEPLAY_SETTINGS_OPTIONS, selectedOption,
+                screen.getHeight() / 2, fontRegularMetrics.getHeight() * 2);
+        drawHint(screen, "Up/Down: select  Space: confirm",
                 screen.getHeight() / 8 * 7);
     }
 
@@ -1231,7 +1441,7 @@ public final class DrawManager {
      *                  If the audio is muted.
      */
     public void drawAudioSettings(final Screen screen, final int option,
-            final int bgmVolume, final int sfxVolume, final boolean muted) {
+                                  final int bgmVolume, final int sfxVolume, final boolean muted) {
         String titleString = "Audio Settings";
         String selectString = "Up/Down: select";
         String adjustString = "Left/Right: adjust  M: mute";
@@ -1261,47 +1471,35 @@ public final class DrawManager {
         int barHeight = AUDIO_BAR_HEIGHT;
 
         // Title.
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, titleString, screen.getHeight() / 8);
+        drawMenuTitle(screen, titleString, screen.getHeight() / 8);
 
         // Control instructions.
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, selectString,
-                screen.getHeight() / 5);
+        drawHint(screen, selectString, screen.getHeight() / 5);
         drawCenteredRegularString(screen, adjustString,
                 screen.getHeight() / 5 + fontRegularMetrics.getHeight());
 
         // Options, one row each.
         backBufferGraphics.setFont(fontRegular);
         for (int i = 0; i < optionStrings.length; i++) {
+            int rowY = firstOptionY + optionSpacing * i;
             // The selected option is green and the others are white.
-            if (i == option)
-                backBufferGraphics.setColor(Color.GREEN);
-            else
-                backBufferGraphics.setColor(Color.WHITE);
+            backBufferGraphics.setColor(i == option ? Color.GREEN : Color.WHITE);
             // Option name on the left edge of the column.
-            backBufferGraphics.drawString(optionStrings[i], columnLeft,
-                    firstOptionY + optionSpacing * i);
+            backBufferGraphics.drawString(optionStrings[i], columnLeft, rowY);
             // Value centered in the value space.
             backBufferGraphics.drawString(valueStrings[i], valueCenter
-                    - fontRegularMetrics.stringWidth(valueStrings[i]) / 2,
-                    firstOptionY + optionSpacing * i);
+                            - fontRegularMetrics.stringWidth(valueStrings[i]) / 2,
+                    rowY);
             // Brackets at fixed positions around the volume values, to show
             // that they can be changed with Left and Right.
-            if (i != muteIndex) {
-                backBufferGraphics.drawString("<", valueLeft,
-                        firstOptionY + optionSpacing * i);
-                backBufferGraphics.drawString(">", valueRight
-                        - fontRegularMetrics.stringWidth(">"),
-                        firstOptionY + optionSpacing * i);
-            }
+            if (i != muteIndex)
+                drawAudioBrackets(valueLeft, valueRight, rowY);
             // Strike through the volume numbers while muted.
             if (muted && i != muteIndex) {
                 int numberWidth = fontRegularMetrics
                         .stringWidth(valueStrings[i]);
                 backBufferGraphics.fillRect(valueCenter - numberWidth / 2 - 2,
-                        firstOptionY + optionSpacing * i
-                                - fontRegularMetrics.getAscent() / 2,
+                        rowY - fontRegularMetrics.getAscent() / 2,
                         numberWidth + 4, 2);
             }
             // Volume bar below the volume names, gray while muted.
@@ -1313,16 +1511,21 @@ public final class DrawManager {
                     barColor = Color.GREEN;
                 else
                     barColor = Color.WHITE;
-                drawVolumeBar(columnLeft,
-                        firstOptionY + optionSpacing * i + barGap,
+                drawVolumeBar(columnLeft, rowY + barGap,
                         columnWidth, barHeight, barVolumes[i], barColor);
             }
         }
 
         // Return instruction near the bottom.
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, returnString,
-                screen.getHeight() / 8 * 7);
+        drawHint(screen, returnString, screen.getHeight() / 8 * 7);
+    }
+
+    /** Draws the fixed "<" and ">" brackets around an audio value. */
+    private void drawAudioBrackets(final int valueLeft, final int valueRight,
+                                   final int rowY) {
+        backBufferGraphics.drawString("<", valueLeft, rowY);
+        backBufferGraphics.drawString(">", valueRight
+                - fontRegularMetrics.stringWidth(">"), rowY);
     }
 
     /**
@@ -1344,8 +1547,8 @@ public final class DrawManager {
      *                  Color of the filled part.
      */
     private void drawVolumeBar(final int positionX, final int positionY,
-            final int width, final int height, final int volume,
-            final Color color) {
+                               final int width, final int height, final int volume,
+                               final Color color) {
         backBufferGraphics.setColor(Color.DARK_GRAY);
         backBufferGraphics.fillRect(positionX, positionY, width, height);
 
@@ -1354,54 +1557,16 @@ public final class DrawManager {
                 width * volume / 100, height);
     }
 
-    /**
-     * Draws the Orbital Annihilator item as a short laser bolt that falls:
-     * the tail fades out at the top, and a bright pointed head blinks at the
-     * front (bottom).
-     *
-     * @param entity
-     *                  Item to be drawn.
-     * @param positionX
-     *                  Coordinates for the left side of the item.
-     * @param positionY
-     *                  Coordinates for the upper side of the item.
-     */
-    private void drawFallingLaser(final Entity entity, final int positionX,
-            final int positionY) {
-        int w = entity.getWidth();
-        int h = entity.getHeight();
-        boolean blink = (System.currentTimeMillis() / 150) % 2 == 0;
-
-        // Body: red beam with a white core, more opaque towards the head.
-        int slices = h / 2;
-        for (int i = 0; i < slices; i++) {
-            int y = positionY + i * 2;
-            int alpha = 60 + (int) (195.0 * i / slices);
-
-            backBufferGraphics.setColor(new Color(255, 0, 0, alpha / 3));
-            backBufferGraphics.fillRect(positionX, y, w, 2);
-
-            backBufferGraphics.setColor(new Color(255, 0, 0, alpha));
-            backBufferGraphics.fillRect(positionX + 3, y, w - 6, 2);
-
-            backBufferGraphics.setColor(new Color(255, 255, 255, alpha));
-            backBufferGraphics.fillRect(positionX + w / 2 - 1, y, 2, 2);
-        }
-
-        // Head: bright triangle pointing down, blinking.
-        int headTop = positionY + h - 8;
-        int[] xs = { positionX + 1, positionX + w - 1, positionX + w / 2 };
-        int[] ys = { headTop, headTop, positionY + h };
-        backBufferGraphics.setColor(blink ? Color.WHITE : Color.YELLOW);
-        backBufferGraphics.fillPolygon(xs, ys, 3);
-    }
+    // =====================================================================
+    // Grenades and shield
+    // =====================================================================
 
     /**
      * Draws a pixel-art sprite (2x2 pixels per cell) in the current color,
      * the same way as the other entities of the game.
      */
     private void drawSprite(final boolean[][] image, final int x,
-            final int y) {
+                            final int y) {
         for (int i = 0; i < image.length; i++) {
             for (int j = 0; j < image[i].length; j++) {
                 if (image[i][j]) {
@@ -1475,52 +1640,6 @@ public final class DrawManager {
     }
 
     /**
-     * Draws the number of grenades left, when the ship has some.
-     *
-     * @param screen Screen to draw on.
-     * @param grenades Number of grenades left.
-     */
-    public void drawGrenadeCount(final Screen screen, final int grenades) {
-        if (grenades <= 0) {
-            return;
-        }
-        backBufferGraphics.setFont(fontRegular);
-        backBufferGraphics.setColor(Color.ORANGE);
-        backBufferGraphics.drawString("GRENADE [G] x" + grenades, 10, 55);
-    }
-
-    /**
-     * Draws the names of the active buffs, top right, under the separator.
-     *
-     * @param screen Screen to draw on.
-     * @param lines Buff names to show.
-     */
-    public void drawBuffs(final Screen screen, final List<String> lines) {
-        backBufferGraphics.setFont(fontRegular);
-        backBufferGraphics.setColor(Color.CYAN);
-        int y = 62;
-        for (String line : lines) {
-            int textWidth = backBufferGraphics.getFontMetrics().stringWidth(line);
-            backBufferGraphics.drawString(line,
-                    screen.getWidth() - textWidth - 10, y);
-            y += 20;
-        }
-    }
-
-    /**
-     * Draws a blinking message in the top bar when the Orbital Annihilator
-     * is ready to be used.
-     *
-     * @param screen
-     *               Screen to draw on.
-     */
-    public void drawAnnihilatorReady(final Screen screen) {
-        boolean blink = (System.currentTimeMillis() / 300) % 2 == 0;
-        backBufferGraphics.setColor(blink ? Color.RED : Color.WHITE);
-        drawCenteredRegularString(screen, "HOLD SPACE = LASER", 78);
-    }
-
-    /**
      * Dessine un bouclier protecteur autour du vaisseau.
      *
      * @param screen Écran de jeu cible.
@@ -1564,6 +1683,10 @@ public final class DrawManager {
         }
     }
 
+    // =====================================================================
+    // Frame lifecycle
+    // =====================================================================
+
     public void initDrawing(final Screen screen) {
         backBuffer = new BufferedImage(screen.getWidth(), screen.getHeight(),
                 BufferedImage.TYPE_INT_RGB);
@@ -1595,15 +1718,19 @@ public final class DrawManager {
         }
     }
 
+    // =====================================================================
+    // Name input and achievements
+    // =====================================================================
+
     public void drawNameInput(final Screen screen, final char[] name,
-            final int nameCharSelected) {
+                              final int nameCharSelected) {
         drawNameInputAt(screen, name, nameCharSelected, screen.getHeight()
-                / 4 + fontRegularMetrics.getHeight() * 10,
+                        / 4 + fontRegularMetrics.getHeight() * 10,
                 fontRegularMetrics.getHeight() * 2);
     }
 
     private void drawNameInputAt(final Screen screen, final char[] name,
-            final int nameCharSelected, final int y, final int spacing) {
+                                 final int nameCharSelected, final int y, final int spacing) {
         String newRecordString = "New Record!";
         String introduceNameString = "Introduce name:";
 
@@ -1616,9 +1743,9 @@ public final class DrawManager {
         int positionX = screen.getWidth()
                 / 2
                 - (fontRegularMetrics.getWidths()[name[0]]
-                        + fontRegularMetrics.getWidths()[name[1]]
-                        + fontRegularMetrics.getWidths()[name[2]]
-                        + fontRegularMetrics.getWidths()[' ']) / 2;
+                + fontRegularMetrics.getWidths()[name[1]]
+                + fontRegularMetrics.getWidths()[name[2]]
+                + fontRegularMetrics.getWidths()[' ']) / 2;
 
         for (int i = 0; i < 3; i++) {
             if (i == nameCharSelected)
@@ -1629,8 +1756,8 @@ public final class DrawManager {
             positionX += fontRegularMetrics.getWidths()[name[i]] / 2;
             positionX = i == 0 ? positionX
                     : positionX
-                            + (fontRegularMetrics.getWidths()[name[i - 1]]
-                                    + fontRegularMetrics.getWidths()[' ']) / 2;
+                    + (fontRegularMetrics.getWidths()[name[i - 1]]
+                    + fontRegularMetrics.getWidths()[' ']) / 2;
 
             backBufferGraphics.drawString(Character.toString(name[i]),
                     positionX,
@@ -1639,7 +1766,7 @@ public final class DrawManager {
     }
 
     public void drawAchievementNotice(final Screen screen,
-            final Achievement achievement) {
+                                      final Achievement achievement) {
         backBufferGraphics.setColor(Color.GREEN);
         drawCenteredRegularString(screen, "Achievement unlocked: "
                 + achievement.getName(), screen.getHeight() / 7);
@@ -1647,34 +1774,34 @@ public final class DrawManager {
         drawCenteredRegularString(screen, achievement.getCondition(),
                 screen.getHeight() / 7 + fontRegularMetrics.getHeight());
     }
+
     public void drawAchievementResults(final Screen screen, final int score,
-            final int lives, final int enemies, final float accuracy,
-            final boolean isNewRecord, final char[] name, final int selected,
-            final List<Achievement> achievements, final boolean acceptsInput, final int failedStage) {
+                                       final int lives, final int enemies, final float accuracy,
+                                       final boolean isNewRecord, final char[] name, final int selected,
+                                       final List<Achievement> achievements, final boolean acceptsInput, final int failedStage) {
         drawAchievementResults(screen, score, lives, enemies, accuracy, isNewRecord, name, selected,
                 achievements, acceptsInput, failedStage, false);
     }
 
     public void drawAchievementResults(final Screen screen, final int score,
-            final int lives, final int enemies, final float accuracy,
-            final boolean isNewRecord, final char[] name, final int selected,
-            final List<Achievement> achievements, final boolean acceptsInput, final int failedStage,
-            final boolean gameCleared) {
+                                       final int lives, final int enemies, final float accuracy,
+                                       final boolean isNewRecord, final char[] name, final int selected,
+                                       final List<Achievement> achievements, final boolean acceptsInput, final int failedStage,
+                                       final boolean gameCleared) {
         drawAchievementResults(screen, score, lives, enemies, accuracy,
                 isNewRecord, name, selected, achievements, acceptsInput,
                 failedStage, gameCleared, null);
     }
 
     public void drawAchievementResults(final Screen screen, final int score,
-            final int lives, final int enemies, final float accuracy,
-            final boolean isNewRecord, final char[] name, final int selected,
-            final List<Achievement> achievements, final boolean acceptsInput,
-            final int failedStage, final boolean gameCleared, final String modeLabel) {
+                                       final int lives, final int enemies, final float accuracy,
+                                       final boolean isNewRecord, final char[] name, final int selected,
+                                       final List<Achievement> achievements, final boolean acceptsInput,
+                                       final int failedStage, final boolean gameCleared, final String modeLabel) {
         int spacing = fontRegularMetrics.getHeight();
         int y = getAchievementResultsTitleY(screen, isNewRecord, failedStage,
                 achievements.size());
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, gameCleared ? "Game Cleared!" : "Game Over", y);
+        drawMenuTitle(screen, gameCleared ? "Game Cleared!" : "Game Over", y);
         if (failedStage > 0) {
             y += spacing;
             backBufferGraphics.setColor(Color.RED);
@@ -1719,61 +1846,43 @@ public final class DrawManager {
             drawCenteredRegularString(screen, achievement.getCondition(), y + fontRegularMetrics.getHeight());
             if (unlocked != null)
                 drawCenteredRegularString(screen, "Unlocked: "
-                        + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(unlocked)),
+                                + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(unlocked)),
                         y + fontRegularMetrics.getHeight() * 2);
             y += fontRegularMetrics.getHeight() * 3 + 4;
         }
     }
 
+    // =====================================================================
+    // Main menu and mouse hit-testing
+    // =====================================================================
+
     public void drawMenu(final Screen screen, final int option) {
-        String[] labels = {
-            "Play", "Shop", "Hangar", "High scores",
-            "Records & Achievements", "Settings", "Exit"
-        };
-        int[] codes = { 2, 10, 11, 3, 9, 4, 0 };
         Icon[] icons = {
                 Icon.PLAY, Icon.SHOP, Icon.HANGAR, Icon.HIGH_SCORES,
                 Icon.RECORDS, Icon.SETTINGS, Icon.EXIT
         };
         int spacing = fontRegularMetrics.getHeight() * 3 / 2;
         int firstY = screen.getHeight() / 2 + fontRegularMetrics.getHeight() * 2;
-        for (int i = 0; i < labels.length; i++) {
-            boolean selected = option == codes[i];
+        for (int i = 0; i < MAIN_MENU_LABELS.length; i++) {
+            boolean selected = option == MAIN_MENU_CODES[i];
             int labelY = firstY + i * spacing;
-            backBufferGraphics.setColor(selected ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, labels[i], labelY);
+            drawOptionLabel(screen, MAIN_MENU_LABELS[i], labelY, selected);
             if (icons[i] != null)
-                drawMenuIcon(screen, icons[i], labels[i], labelY, selected);
+                drawMenuIcon(screen, icons[i], MAIN_MENU_LABELS[i], labelY, selected);
         }
     }
 
     public int getMenuOptionAt(final Screen screen,
-            final int mouseX, final int mouseY) {
+                               final int mouseX, final int mouseY) {
         if (fontRegularMetrics == null)
             return -1;
 
-        String[] labels = {
-                "Play", "Shop", "Hangar", "High scores",
-                "Records & Achievements", "Settings", "Exit"
-        };
-        int[] codes = { 2, 10, 11, 3, 9, 4, 0 };
         int fontHeight = fontRegularMetrics.getHeight();
-        int spacing = fontHeight * 3 / 2;
-        int firstY = screen.getHeight() / 2 + fontHeight * 2;
+        int index = getCenteredOptionAt(screen, MAIN_MENU_LABELS,
+                screen.getHeight() / 2 + fontHeight * 2,
+                fontHeight * 3 / 2, mouseX, mouseY);
 
-        for (int i = 0; i < labels.length; i++) {
-            int textWidth = fontRegularMetrics.stringWidth(labels[i]);
-            int left = screen.getWidth() / 2 - textWidth / 2;
-            int baseline = firstY + i * spacing;
-            int top = baseline - fontRegularMetrics.getAscent();
-            int bottom = baseline + fontRegularMetrics.getDescent();
-
-            if (mouseX >= left && mouseX <= left + textWidth
-                    && mouseY >= top && mouseY <= bottom)
-                return codes[i];
-        }
-
-        return -1;
+        return index < 0 ? -1 : MAIN_MENU_CODES[index];
     }
 
     /**
@@ -1782,7 +1891,7 @@ public final class DrawManager {
      * @return Index of the hovered option, or -1 if none.
      */
     public int getSettingsMenuOptionAt(final Screen screen,
-            final int mouseX, final int mouseY) {
+                                       final int mouseX, final int mouseY) {
         if (fontRegularMetrics == null)
             return -1;
 
@@ -1797,8 +1906,8 @@ public final class DrawManager {
      * @return Index of the hovered option, or -1 if none.
      */
     public int getControlsSettingsOptionAt(final Screen screen,
-            final int selectedOption, final boolean waitingForKey,
-            final int mouseX, final int mouseY) {
+                                           final int selectedOption, final boolean waitingForKey,
+                                           final int mouseX, final int mouseY) {
         if (fontRegularMetrics == null)
             return -1;
 
@@ -1814,7 +1923,7 @@ public final class DrawManager {
      * @return Index of the hovered option, or -1 if none.
      */
     public int getGameplaySettingsOptionAt(final Screen screen,
-            final int mouseX, final int mouseY) {
+                                           final int mouseX, final int mouseY) {
         if (fontRegularMetrics == null)
             return -1;
 
@@ -1832,7 +1941,7 @@ public final class DrawManager {
      * @return Index of the hovered option, or -1 if none.
      */
     public int getAudioSettingsOptionAt(final Screen screen,
-            final int optionCount, final int mouseX, final int mouseY) {
+                                        final int optionCount, final int mouseX, final int mouseY) {
         if (fontRegularMetrics == null)
             return -1;
 
@@ -1870,8 +1979,8 @@ public final class DrawManager {
      * @return Index of the hovered option, or -1 if none.
      */
     private int getCenteredOptionAt(final Screen screen, final String[] labels,
-            final int firstY, final int spacing,
-            final int mouseX, final int mouseY) {
+                                    final int firstY, final int spacing,
+                                    final int mouseX, final int mouseY) {
         for (int i = 0; i < labels.length; i++) {
             int textWidth = fontRegularMetrics.stringWidth(labels[i]);
             int left = screen.getWidth() / 2 - textWidth / 2;
@@ -1893,7 +2002,7 @@ public final class DrawManager {
      * @return One text per option: Move Left, Move Right, Fire, Back.
      */
     private String[] getControlsSettingsLabels(final int selectedOption,
-            final boolean waitingForKey) {
+                                               final boolean waitingForKey) {
         String[] labels = { "Move Left", "Move Right", "Fire", "Back" };
         String[] keys = {
                 getKeyDisplayText(ControlsConfig.getKey(ControlsConfig.LEFT)),
@@ -1911,57 +2020,76 @@ public final class DrawManager {
         return labels;
     }
 
+    // =====================================================================
+    // Records page
+    // =====================================================================
+
     public void drawRecordsPage(final Screen screen,
-            final RecordsService service, final int tab) {
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen,
+                                final RecordsService service, final int tab) {
+        drawMenuTitle(screen,
                 tab == 0 ? "Run Records" : "Achievements", screen.getHeight() / 9);
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen,
-                "Left/Right: switch   Esc/Space: return", screen.getHeight() / 6);
+        drawHint(screen, "Left/Right: switch   Esc/Space: return",
+                screen.getHeight() / 6);
         int y = screen.getHeight() / 6 + fontRegularMetrics.getHeight() * 2;
         if (tab == 0) {
-            backBufferGraphics.setColor(Color.WHITE);
-            drawCenteredRegularString(screen, "Personal bests", y);
-            if (service.getRecordCount() == 0) {
-                drawCenteredRegularString(screen, "No completed runs yet.",
-                        y + fontRegularMetrics.getHeight());
-            } else {
-                drawCenteredRegularString(screen, "Highest score: "
-                        + service.getHighestScore(), y + fontRegularMetrics.getHeight());
-                drawCenteredRegularString(screen, "Most enemies: "
-                        + service.getMostEnemiesDefeated(),
-                        y + fontRegularMetrics.getHeight() * 2);
-                drawCenteredRegularString(screen, "Longest survival: "
-                        + service.getLongestSurvivalMillis() / 1000.0 + "s",
-                        y + fontRegularMetrics.getHeight() * 3);
-            }
+            drawPersonalBests(screen, service, y);
             y += fontRegularMetrics.getHeight() * 4;
-            drawCenteredRegularString(screen, "Top completed runs", y);
-            List<RunRecord> runs = service.getTopRuns();
-            if (runs.isEmpty()) {
-                drawCenteredRegularString(screen, "No completed runs yet.",
-                        y + fontRegularMetrics.getHeight() * 2);
-            } else {
-                int index = 1;
-                for (RunRecord run : runs) {
-                    y += fontRegularMetrics.getHeight();
-                    drawCenteredRegularString(screen, String.format(
-                            "%2d. %d pts  %d enemies  %.1fs", index++,
-                            run.getScore(), run.getEnemiesDefeated(),
-                            run.getActiveDurationMillis() / 1000.0), y);
-                }
-            }
+            drawTopRuns(screen, service, y);
         } else {
             drawAchievementList(screen, service, y);
         }
-        backBufferGraphics.setColor(Color.GRAY);
+        drawRecordsStatus(screen, service);
+    }
+
+    /** Draws the "Personal bests" block of the records page. */
+    private void drawPersonalBests(final Screen screen,
+                                   final RecordsService service, final int y) {
+        backBufferGraphics.setColor(Color.WHITE);
+        drawCenteredRegularString(screen, "Personal bests", y);
+        if (service.getRecordCount() == 0) {
+            drawCenteredRegularString(screen, "No completed runs yet.",
+                    y + fontRegularMetrics.getHeight());
+        } else {
+            drawCenteredRegularString(screen, "Highest score: "
+                    + service.getHighestScore(), y + fontRegularMetrics.getHeight());
+            drawCenteredRegularString(screen, "Most enemies: "
+                            + service.getMostEnemiesDefeated(),
+                    y + fontRegularMetrics.getHeight() * 2);
+            drawCenteredRegularString(screen, "Longest survival: "
+                            + service.getLongestSurvivalMillis() / 1000.0 + "s",
+                    y + fontRegularMetrics.getHeight() * 3);
+        }
+    }
+
+    /** Draws the "Top completed runs" block of the records page. */
+    private void drawTopRuns(final Screen screen, final RecordsService service,
+                             int y) {
+        drawCenteredRegularString(screen, "Top completed runs", y);
+        List<RunRecord> runs = service.getTopRuns();
+        if (runs.isEmpty()) {
+            drawCenteredRegularString(screen, "No completed runs yet.",
+                    y + fontRegularMetrics.getHeight() * 2);
+        } else {
+            int index = 1;
+            for (RunRecord run : runs) {
+                y += fontRegularMetrics.getHeight();
+                drawCenteredRegularString(screen, String.format(
+                        "%2d. %d pts  %d enemies  %.1fs", index++,
+                        run.getScore(), run.getEnemiesDefeated(),
+                        run.getActiveDurationMillis() / 1000.0), y);
+            }
+        }
+    }
+
+    /** Draws the profile save status at the bottom of the records page. */
+    private void drawRecordsStatus(final Screen screen,
+                                   final RecordsService service) {
         String status = service.getSaveError();
         String message = status == null
                 ? (service.getLoadWarning() == null ? "Profile ready" : "Profile restored from backup")
                 : (status.startsWith("Saving") ? "Saving profile..."
-                        : "Profile error - check game log");
-        drawCenteredRegularString(screen, message,
+                : "Profile error - check game log");
+        drawHint(screen, message,
                 screen.getHeight() - fontRegularMetrics.getHeight());
     }
 
@@ -1976,11 +2104,9 @@ public final class DrawManager {
         }
     }
 
-    /** Draws earned points without changing the existing score HUD. */
-    public void drawFloatingScores(final FloatingScoreHud hud, final Screen screen) {
-        hud.draw((java.awt.Graphics2D) backBufferGraphics,
-                screen.getWidth(), screen.getHeight());
-    }
+    // =====================================================================
+    // Ship selection, hangar and game mode
+    // =====================================================================
 
     /**
      * Draws the ship selection screen, listing every selectable ship with its
@@ -1994,7 +2120,7 @@ public final class DrawManager {
      *                      Ships available for selection, in display order.
      */
     public void drawShipSelection(final Screen screen, final ShipType[] shipTypes,
-            final int selectedIndex) {
+                                  final int selectedIndex) {
         String titleString = "SELECT SHIP";
         String instructionsString = Core.getShopController().isShipAvailable(shipTypes[selectedIndex])
                 ? "SPACE: SELECT   ESC: BACK" : "UNLOCK IN SHOP   ESC: BACK";
@@ -2010,15 +2136,8 @@ public final class DrawManager {
             boolean isSelected = (i == selectedIndex);
             boolean available = Core.getShopController().isShipAvailable(type);
 
-            if (!available) {
-                int scale = 3;
-                drawIcon(Icon.LOCK, screen.getWidth() / 2 - Icon.LOCK.getWidth() * scale / 2,
-                        startY + i * spacing - 50, scale, Color.GRAY);
-            } else if (isSelected) {
-                entity.Ship previewShip = new entity.Ship(screen.getWidth() / 2 - 13,
-                        startY + i * spacing - 40, type);
-                drawEntity(previewShip, screen.getWidth() / 2 - 13, startY + i * spacing - 40);
-            }
+            drawShipSelectionPreview(screen, type, available, isSelected,
+                    startY + i * spacing);
 
             String name = (isSelected ? "> " : "") + type.getName()
                     + (available ? "" : " [LOCKED]") + (isSelected ? " <" : "");
@@ -2030,8 +2149,25 @@ public final class DrawManager {
             drawCenteredRegularString(screen, stats, startY + i * spacing + 20);
         }
 
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen, instructionsString, screen.getHeight() - 60);
+        drawHint(screen, instructionsString, screen.getHeight() - 60);
+    }
+
+    /**
+     * Draws the lock icon of a locked ship, or the ship preview when the
+     * highlighted ship is available.
+     */
+    private void drawShipSelectionPreview(final Screen screen,
+                                          final ShipType type, final boolean available,
+                                          final boolean isSelected, final int rowY) {
+        if (!available) {
+            int scale = 3;
+            drawIcon(Icon.LOCK, screen.getWidth() / 2 - Icon.LOCK.getWidth() * scale / 2,
+                    rowY - 50, scale, Color.GRAY);
+        } else if (isSelected) {
+            entity.Ship previewShip = new entity.Ship(screen.getWidth() / 2 - 13,
+                    rowY - 40, type);
+            drawEntity(previewShip, screen.getWidth() / 2 - 13, rowY - 40);
+        }
     }
 
     /**
@@ -2039,7 +2175,7 @@ public final class DrawManager {
      * Returns -1 if the cursor is outside the ship options.
      */
     public int getShipSelectionOptionAt(final Screen screen,
-            final ShipType[] shipTypes, final int mouseX, final int mouseY) {
+                                        final ShipType[] shipTypes, final int mouseX, final int mouseY) {
 
         if (fontRegularMetrics == null) {
             return -1;
@@ -2068,20 +2204,11 @@ public final class DrawManager {
     public void drawHangarMenu(final Screen screen, final int selectedOption) {
         String[] labels = { "Choose ship", "Choose color", "Back" };
 
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Hangar", screen.getHeight() / 5);
+        drawMenuTitle(screen, "Hangar", screen.getHeight() / 5);
+        drawOptionList(screen, labels, selectedOption, screen.getHeight() / 2,
+                fontRegularMetrics.getHeight() * 3);
 
-        int firstY = screen.getHeight() / 2;
-        int spacing = fontRegularMetrics.getHeight() * 3;
-        for (int i = 0; i < labels.length; i++) {
-            backBufferGraphics.setColor(
-                    i == selectedOption ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, labels[i], firstY + i * spacing);
-        }
-
-        backBufferGraphics.setColor(Color.GRAY);
-        drawCenteredRegularString(screen,
-                "Up/Down: select   Space/Enter: confirm",
+        drawHint(screen, "Up/Down: select   Space/Enter: confirm",
                 screen.getHeight() - 50);
         drawCenteredRegularString(screen, "Esc: main menu",
                 screen.getHeight() - 28);
@@ -2090,15 +2217,7 @@ public final class DrawManager {
     public void drawGameModeMenu(final Screen screen, final int option) {
         String[] labels = { "Endless Mode", "Campaign Mode", "Back" };
 
-        backBufferGraphics.setFont(fontBig);
-        backBufferGraphics.setColor(Color.GREEN);
-        drawCenteredBigString(screen, "Game Mode", screen.getHeight() / 3);
-
-        backBufferGraphics.setFont(fontRegular);
-        for (int i = 0; i < labels.length; i++) {
-            backBufferGraphics.setColor(i == option ? Color.GREEN : Color.WHITE);
-            drawCenteredRegularString(screen, labels[i],
-                    screen.getHeight() / 3 + 60 + i * 40);
-        }
+        drawMenuTitle(screen, "Game Mode", screen.getHeight() / 3);
+        drawOptionList(screen, labels, option, screen.getHeight() / 3 + 60, 40);
     }
 }

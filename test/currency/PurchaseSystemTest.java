@@ -2,6 +2,7 @@ package currency;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class PurchaseSystemTest {
@@ -63,12 +64,36 @@ class PurchaseSystemTest {
     @Test
     void failedUnlockRestoresTheDeductedPrice() {
         PlayerAssets rejecting = new PlayerAssets() {
-            @Override boolean unlock(String id) { return false; }
+            @Override
+            boolean unlock(String id) {
+                return false;
+            }
         };
+
         rejecting.addCurrency(1000);
         PurchaseSystem purchases = new PurchaseSystem(rejecting, catalog);
         assertEquals(PurchaseResult.ALREADY_UNLOCKED, purchases.purchaseUnlockable("upgrade"));
         assertEquals(1000, rejecting.getBalance());
         assertFalse(rejecting.isUnlocked("upgrade"));
+    }
+
+    @Test
+    void exactBalanceUnlocksItemAndLeavesZero() {
+        catalog.registerUnlockable("exact_price", 1000);
+
+        assertEquals(PurchaseResult.SUCCESS, store.purchaseUnlockable("exact_price"));
+        assertEquals(0, assets.getBalance());
+        assertTrue(assets.isUnlocked("exact_price"));
+    }
+
+    @Test
+    void oneCoinShortKeepsBalanceAndItemLocked() {
+        catalog.registerUnlockable("one_coin_short", 1001);
+
+        assertEquals(
+                PurchaseResult.INSUFFICIENT_FUNDS,
+                store.purchaseUnlockable("one_coin_short"));
+        assertEquals(1000, assets.getBalance());
+        assertFalse(assets.isUnlocked("one_coin_short"));
     }
 }

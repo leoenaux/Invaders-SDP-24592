@@ -63,4 +63,14 @@ class CampaignUpgradesTest {
         assertEquals(4, CampaignUpgrades.none().getMaxLives(ShipType.STANDARD));
         assertThrows(IllegalArgumentException.class, () -> CampaignUpgrades.from(null));
     }
+    @Test
+    void rejectsNullShipAndShipType() {
+        CampaignUpgrades upgrades = CampaignUpgrades.none();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> upgrades.getMaxLives(null));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> upgrades.initializeShip(null));
+    }
 }

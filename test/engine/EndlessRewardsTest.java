@@ -179,4 +179,29 @@ class EndlessRewardsTest {
     private ShopController shop() {
         return ShopTestFixtures.upgradeController(assets, new ShopTestFixtures.SaveFile(files, save));
     }
+    @Test
+    void creditsPerDefeatIsOne() {
+        assertEquals(1, EndlessRewards.CREDITS_PER_DEFEAT);
+    }
+
+    @Test
+    void lastResultStaysSuccessAfterANormalRun() {
+        GameplayEventPublisher events = new GameplayEventPublisher();
+        try (EndlessRewards.RunSubscription run = rewards.subscribe(events, "endless")) {
+            events.publish(new EnemyDefeatedEvent("endless", "enemy"));
+        }
+        assertEquals(SettlementResult.SUCCESS, rewards.getLastResult());
+        assertEquals(1, assets.getBalance());
+    }
+
+    @Test
+    void goingBackToAnEarlierRunIdPaysItsEventIdAgain() {
+        GameplayEventPublisher events = new GameplayEventPublisher();
+        for (String runId : new String[] {"a", "b", "a"}) {
+            try (EndlessRewards.RunSubscription run = rewards.subscribe(events, runId)) {
+                events.publish(new EnemyDefeatedEvent(runId, "same"));
+            }
+        }
+        assertEquals(3, assets.getBalance());
+    }
 }
